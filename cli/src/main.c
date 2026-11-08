@@ -203,7 +203,7 @@ static void on_line(void *ctx, const band_line *line)
     if (s->view) {
         char stamp[OUTPUT_STAMP_SIZE], freq[BAND_FREQ_TEXT];
         output_stamp(line, band_frame(s->band), stamp);
-        view_line(s->view, stamp, band_freq_text(s->band, line->hz, freq), line->text);
+        view_line(s->view, stamp, band_freq_text(s->band, line->hz, freq), line->text, line->types);
     }
     if (!s->viewOwnsStdout) output_line(line, band_frame(s->band));
 }
