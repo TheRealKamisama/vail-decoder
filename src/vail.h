@@ -34,6 +34,24 @@ void vail_fe_free(vail_fe *fe);
 /* Consumes exactly VAIL_HOP_SAMPLES samples, returns a pointer to the reused 128-bin Spectrum. */
 const float *vail_fe_process(vail_fe *fe, const int16_t *samples);
 
+/* I/Q front end (an extension): the power spectrum of complex baseband, I + jQ at full scale 1.0, at any sample rate of
+ * 8000 Hz or more, in FE's bins and frames. It has the same window over the same 128 ms and the same scale, so any
+ * VAIL_N_BINS consecutive bins of it can be given to API_Feed: a host covers a wide span with one engine per slice. An
+ * engine looks for new signals in bins 10..117 of its slice, so slices that start every 92 bins overlap by 16 and miss
+ * nothing; a signal in an overlap is heard by two engines. The bins are rate / vail_iq_bins apart: 7.8125 Hz when the rate
+ * divided by 7.8125 is a product of 2, 3 and 5 (8000, 48000, 96000, 192000, 250000, 2048000 and 2400000 Hz all are), else
+ * the nearest such size is used and they are a little further apart or closer. A frame is 10.625 ms of input, as in FE,
+ * rounded to whole samples with the remainder carried over, so vail_iq_hop can differ by one from frame to frame. */
+typedef struct vail_iq vail_iq;
+vail_iq *vail_iq_new(double sampleRate);   /* NULL below 8000 Hz, or without memory */
+void vail_iq_free(vail_iq *q);
+int vail_iq_bins(const vail_iq *q);        /* bins across the span: the FFT size */
+double vail_iq_bin_hz(const vail_iq *q);   /* Hz between bins */
+int vail_iq_hop(const vail_iq *q);         /* complex samples the next vail_iq_process takes */
+/* Consumes vail_iq_hop(q) complex samples, interleaved I, Q; non-finite ones count as 0. Returns the reused spectrum:
+ * vail_iq_bins(q) powers in order of frequency, bin k at (k - vail_iq_bins(q) / 2) * vail_iq_bin_hz(q) from the centre. */
+const float *vail_iq_process(vail_iq *q, const float *iq);
+
 /* Host-visible character object (09 §2.10). confidence (an extension) says how sure the decoder was of this character:
  * how much more likely, as a log-odds in nats, the text it chose is than the best text that has another character here
  * or none, given what was heard up to three and a half dots (at least 0.2 s) after the character ended: before it is

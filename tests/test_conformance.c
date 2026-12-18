@@ -404,6 +404,195 @@ static void test_cvd(void)
     free(p);
 }
 
+/* I/Q front end: the same spectrum as FE for real input at 8000 Hz; the right FFT at mixed-radix sizes; at 96000 Hz the
+ * levels of a tone and of noise of FE; frames that keep time at fractional hops; and an engine that decodes from a slice. */
+static uint64_t iq_rng = 88172645463325252ULL;
+static double iq_uniform(void)
+{
+    iq_rng ^= iq_rng << 13; iq_rng ^= iq_rng >> 7; iq_rng ^= iq_rng << 17;
+    return (double)(iq_rng >> 11) * (1.0 / 9007199254740992.0);
+}
+static double iq_gauss(void) { return sqrt(-2.0 * log(iq_uniform() + 1e-300)) * cos(6.283185307179586 * iq_uniform()); }
+
+static void test_iq(void)
+{
+    {   /* 8000 Hz, Q = 0: FE's spectrum */
+        vail_fe *fe = vail_fe_new();
+        vail_iq *q = vail_iq_new(8000);
+        int16_t s[VAIL_HOP_SAMPLES];
+        float z[2 * VAIL_HOP_SAMPLES];
+        double worst = 0;
+        int f, i;
+        CHECK(vail_iq_bins(q) == 1024 && vail_iq_hop(q) == 85 && NEAR(vail_iq_bin_hz(q), 7.8125, 1e-12),
+              "8000 Hz: %d bins, hop %d", vail_iq_bins(q), vail_iq_hop(q));
+        for (f = 0; f < 40; f++) {
+            const float *a, *b;
+            for (i = 0; i < VAIL_HOP_SAMPLES; i++) {
+                double t = (f * VAIL_HOP_SAMPLES + i) / 8000.0;
+                s[i] = (int16_t)lrint(3000 * sin(6.283185307179586 * 650 * t) + 1500 * iq_gauss());
+                z[2 * i] = s[i] / 32768.0f;
+                z[2 * i + 1] = 0.0f;
+            }
+            a = vail_fe_process(fe, s);
+            b = vail_iq_process(q, z);
+            if (f >= 12)
+                for (i = 0; i < N_BINS; i++) {
+                    double d = fabs(a[i] - b[512 + FE_BIN_FIRST + i]) / (a[i] + 1e-12);
+                    if (d > worst) worst = d;
+                }
+        }
+        CHECK(worst < 1e-4, "8000 Hz I/Q differs from FE by %g", worst);
+        vail_fe_free(fe);
+        vail_iq_free(q);
+    }
+    {   /* 9375 Hz: 1200 points (4 x 4 x 3 x 5 x 5) against a direct DFT of the same windowed samples */
+        vail_iq *q = vail_iq_new(9375);
+        int n = vail_iq_bins(q), c = n / 2, i, k, tot = 0;
+        float *z = malloc(sizeof(float) * 2 * 4000);
+        const float *p = NULL;
+        double worst = 0, ref = 0;
+        CHECK(n == 1200 && vail_iq_hop(q) == 99, "9375 Hz: %d bins, first hop %d", n, vail_iq_hop(q));   /* 99.609375 */
+        for (i = 0; i < 2 * 4000; i++) z[i] = (float)iq_gauss();
+        while (tot + vail_iq_hop(q) <= 3000) { int h = vail_iq_hop(q); p = vail_iq_process(q, z + 2 * tot); tot += h; }
+        /* every 7th bin's power against a direct DFT of the last n samples, windowed as FE windows */
+        for (k = 0; k < n; k += 7) {
+            double re = 0, im = 0, pw, cutoff = FE_WINDOW_CUTOFF * 8000.0 / 9375.0, wsum = 0, fesum = 0;
+            int bin = k - c;
+            for (i = 0; i < FE_FFT_SIZE; i++) {
+                double x = 6.283185307179586 * i / FE_FFT_SIZE, d = 6.283185307179586 * FE_WINDOW_CUTOFF * (i - 512);
+                fesum += (0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x)) * (d == 0 ? 1 : sin(d) / d);
+            }
+            for (i = 0; i < n; i++) {
+                double u = (double)(i - c) / n, d = 6.283185307179586 * cutoff * (i - c);
+                double w = (0.42 + 0.5 * cos(6.283185307179586 * u) + 0.08 * cos(12.566370614359172 * u)) * (d == 0 ? 1 : sin(d) / d);
+                if (i == 0) w = 0;
+                wsum += w;
+            }
+            for (i = 0; i < n; i++) {
+                double u = (double)(i - c) / n, d = 6.283185307179586 * cutoff * (i - c), ph = -6.283185307179586 * bin * i / n;
+                double w = (0.42 + 0.5 * cos(6.283185307179586 * u) + 0.08 * cos(12.566370614359172 * u)) * (d == 0 ? 1 : sin(d) / d);
+                double zr = z[2 * (tot - n + i)], zi = z[2 * (tot - n + i) + 1];
+                if (i == 0) w = 0;
+                w *= fesum / wsum;
+                re += w * (zr * cos(ph) - zi * sin(ph));
+                im += w * (zr * sin(ph) + zi * cos(ph));
+            }
+            pw = (re * re + im * im) * FE_POWER_SCALE;
+            ref += pw;
+            if (fabs(pw - p[k]) > worst) worst = fabs(pw - p[k]);
+        }
+        CHECK(worst < 1e-4 * ref / (n / 7), "9375 Hz FFT differs from the DFT by %g (mean power %g)", worst, ref / (n / 7));
+        free(z);
+        vail_iq_free(q);
+    }
+    {   /* 96000 Hz: a tone of amplitude a in I + jQ has FE's power for a real tone of 2a; noise of one density, one level */
+        vail_fe *fe = vail_fe_new();
+        vail_iq *q = vail_iq_new(96000);
+        int n = vail_iq_bins(q), c = n / 2, f, i, tot = 0;
+        double a = 0.05, n0 = 1e-9, sigFE = 0, sigIQ = 0, noiseFE = 0, noiseIQ = 0;
+        float *z = malloc(sizeof(float) * 2 * 1100);
+        int16_t s[VAIL_HOP_SAMPLES];
+        CHECK(n == 12288 && vail_iq_hop(q) == 1020, "96000 Hz: %d bins, hop %d", n, vail_iq_hop(q));
+        for (f = 0; f < 300; f++) {
+            const float *A, *B;
+            int h = vail_iq_hop(q);
+            for (i = 0; i < VAIL_HOP_SAMPLES; i++) {
+                double t = (f * VAIL_HOP_SAMPLES + i) / 8000.0;
+                s[i] = (int16_t)lrint(32768 * (2 * a * cos(6.283185307179586 * 703.125 * t) + sqrt(n0 * 8000) * iq_gauss()));
+            }
+            for (i = 0; i < h; i++) {
+                double t = (tot + i) / 96000.0, sd = sqrt(n0 * 96000 / 2);
+                z[2 * i] = (float)(a * cos(6.283185307179586 * 703.125 * t) + sd * iq_gauss());
+                z[2 * i + 1] = (float)(a * sin(6.283185307179586 * 703.125 * t) + sd * iq_gauss());
+            }
+            tot += h;
+            A = vail_fe_process(fe, s);
+            B = vail_iq_process(q, z);
+            if (f < 20) continue;
+            sigFE += A[90 - FE_BIN_FIRST];
+            sigIQ += B[c + 90];
+            for (i = 0; i < 40; i++) { noiseFE += A[10 + i]; noiseIQ += B[c + 300 + i]; }
+        }
+        CHECK(fabs(10 * log10(sigIQ / sigFE)) < 0.05, "96000 Hz tone %.3f dB from FE", 10 * log10(sigIQ / sigFE));
+        CHECK(fabs(10 * log10(noiseIQ / noiseFE)) < 0.3, "96000 Hz noise %.3f dB from FE", 10 * log10(noiseIQ / noiseFE));
+        free(z);
+        vail_fe_free(fe);
+        vail_iq_free(q);
+    }
+    {   /* fractional hops keep time; sizes that are not 2-3-5 smooth fall back to the nearest that is; too slow a rate */
+        vail_iq *q = vail_iq_new(100000), *r = vail_iq_new(44100);
+        float *z = calloc(2 * 1100, sizeof(float));
+        long total = 0;
+        int f;
+        for (f = 0; f < 16; f++) { total += vail_iq_hop(q); vail_iq_process(q, z); }
+        CHECK(vail_iq_bins(q) == 12800 && total == 17000, "100000 Hz: %d bins, 16 hops %ld want 17000", vail_iq_bins(q), total);
+        CHECK(vail_iq_bins(r) == 5625 && NEAR(vail_iq_bin_hz(r), 7.84, 1e-9), "44100 Hz: %d bins of %g Hz",
+              vail_iq_bins(r), vail_iq_bin_hz(r));
+        CHECK(vail_iq_new(7999) == NULL, "7999 Hz accepted");
+        free(z);
+        vail_iq_free(q);
+        vail_iq_free(r);
+    }
+    {   /* an engine on a slice of a 96 kHz span copies a station 12 kHz above the centre */
+        static const char *code[] = { "-.-.", "--.-", "", "-..", ".", "", "-.-", ".----", ".-", "-...", "-.-.", "", "-.-",
+                                      ".----", ".-", "-...", "-.-.", "", "-.-", ".----", ".-", "-...", "-.-.", "", "-.-" };
+        vail_iq *q = vail_iq_new(96000);
+        vail_api *h = API_New();
+        int c = vail_iq_bins(q) / 2, start = c + (int)(12000 / 7.8125) - 64, f, i, k, tot = 0;
+        double dot = 1.2 / 22, t0 = 1.0;
+        char text[512];
+        float *z = malloc(sizeof(float) * 2 * 1100), spec[N_BINS];
+        /* key-down intervals: "CQ DE K1ABC K1ABC K1ABC K" three times */
+        double on[2048][2];
+        int non = 0, rep;
+        double t = t0;
+        for (rep = 0; rep < 3; rep++) {
+            for (k = 0; k < (int)(sizeof code / sizeof code[0]); k++) {
+                const char *e = code[k];
+                if (!*e) { t += 4 * dot; continue; }
+                for (; *e; e++) {
+                    double len = (*e == '-' ? 3 : 1) * dot;
+                    on[non][0] = t; on[non][1] = t + len; non++;
+                    t += len + dot;
+                }
+                t += 2 * dot;
+            }
+            t += 7 * dot;
+        }
+        for (f = 0; f < (int)((t + 2.5) / 0.010625); f++) {
+            int hop = vail_iq_hop(q), j = 0;
+            for (i = 0; i < hop; i++) {
+                double ts = (tot + i) / 96000.0, env = 0;
+                while (j < non && on[j][1] < ts - 0.01) j++;
+                for (k = j; k < non && on[k][0] < ts + 0.01; k++) {
+                    double rise = 0.004, x0 = (ts - on[k][0]) / rise, x1 = (on[k][1] - ts) / rise, v;
+                    v = x0 < 0 ? 0 : x0 > 1 ? 1 : 0.5 - 0.5 * cos(3.141592653589793 * x0);
+                    v *= x1 < 0 ? 0 : x1 > 1 ? 1 : 0.5 - 0.5 * cos(3.141592653589793 * x1);
+                    if (v > env) env = v;
+                }
+                z[2 * i] = (float)(0.01 * env * cos(6.283185307179586 * 12003 * ts) + 0.003 * iq_gauss());
+                z[2 * i + 1] = (float)(0.01 * env * sin(6.283185307179586 * 12003 * ts) + 0.003 * iq_gauss());
+            }
+            tot += hop;
+            memcpy(spec, vail_iq_process(q, z) + start, sizeof spec);
+            API_Feed(h, spec);
+        }
+        text[0] = 0;
+        for (k = 0; k < vail_channel_count_all(h); k++) {
+            char one[256];
+            int hz, id;
+            if (vail_channel_text(h, k, one, sizeof one, &hz, &id) > 0 && strlen(text) + strlen(one) + 2 < sizeof text) {
+                strcat(text, one);
+                strcat(text, "|");
+            }
+        }
+        CHECK(strstr(text, "K1ABC K1ABC") != NULL, "I/Q slice decoded '%s'", text);
+        free(z);
+        API_Free(h);
+        vail_iq_free(q);
+    }
+}
+
 int main(void)
 {
     test_fe();
@@ -417,6 +606,7 @@ int main(void)
     test_lik();
     test_cvd();
     test_cvd_conf();
+    test_iq();
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
