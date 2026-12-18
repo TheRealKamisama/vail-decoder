@@ -21,9 +21,10 @@
 #define MAX_COLS 240
 
 static int g_json, g_wallClock;
+static const band *g_band;
 static int g_ended, g_failed;
 static int g_areaRows;
-static char g_area[(MAX_ROWS + 1) * (MAX_COLS + 16)], g_lastArea[(MAX_ROWS + 1) * (MAX_COLS + 16)];
+static char g_area[(MAX_ROWS + 1) * (MAX_COLS + 48)], g_lastArea[(MAX_ROWS + 1) * (MAX_COLS + 48)];
 
 /* Call straight after the failed write. */
 static int reader_is_gone(int err)
@@ -68,10 +69,11 @@ int output_is_terminal(void)
 #endif
 }
 
-void output_setup(int json, int wallClock)
+void output_setup(int json, int wallClock, const band *b)
 {
     g_json = json;
     g_wallClock = wallClock;
+    g_band = b;
     setvbuf(stdout, NULL, _IOFBF, 1 << 16);
 }
 
@@ -101,9 +103,9 @@ void output_stamp(const band_line *line, long nowFrame, char stamp[OUTPUT_STAMP_
     stamp[8] = 0;
 }
 
-void output_text(const char *stamp, int hz, const char *text)
+void output_text(const char *stamp, const char *freq, const char *text)
 {
-    printf("%s %5d  %s\n", stamp, hz, text);
+    printf("%s %s  %s\n", stamp, freq, text);
 }
 
 /* The field names are those of libmorsedec's JSON Lines, as far as they mean the same. The score is rounded down, so that
@@ -120,8 +122,8 @@ static void put_json(const band_line *line, long nowFrame)
                    tm->tm_hour, tm->tm_min, tm->tm_sec);
         }
     }
-    printf("\"channel\":%d,\"frequency\":%d,\"snr\":%d,\"wpm\":%d,\"score\":%.1f,\"text\":\"", line->channel, line->hz,
-           line->snr, line->wpm, floor(line->score * 10.0) / 10.0);
+    printf("\"channel\":%d,\"frequency\":%.0f,\"snr\":%d,\"wpm\":%d,\"score\":%.1f,\"text\":\"", line->channel,
+           line->hz, line->snr, line->wpm, floor(line->score * 10.0) / 10.0);
     for (p = (const unsigned char *)line->text; *p; p++) {
         if (*p == '"' || *p == '\\') printf("\\%c", *p);
         else if (*p < 32 || *p >= 127) printf("\\u%04x", *p);
@@ -136,9 +138,9 @@ void output_line(const band_line *line, long nowFrame)
     if (g_json) {
         put_json(line, nowFrame);
     } else {
-        char stamp[OUTPUT_STAMP_SIZE];
+        char stamp[OUTPUT_STAMP_SIZE], freq[BAND_FREQ_TEXT];
         output_stamp(line, nowFrame, stamp);
-        output_text(stamp, line->hz, line->text);
+        output_text(stamp, band_freq_text(g_band, line->hz, freq), line->text);
     }
     output_flush();
 }
@@ -178,13 +180,14 @@ void output_area_clear(void)
 }
 
 /* Appends one row, cut to the width of the terminal, keeping the end of the text (the newest part). */
-static char *put_row(char *p, int cols, int hz, const char *text)
+static char *put_row(char *p, int cols, double hz, const char *text)
 {
-    int room = cols - 17, len = (int)strlen(text);
+    char freq[BAND_FREQ_TEXT];
+    int room = cols - 12 - band_freq_width(g_band), len = (int)strlen(text);
     if (room < 8) room = 8;
     if (room > MAX_COLS) room = MAX_COLS;
     if (len > room) { text += len - room; len = room; }
-    return p + sprintf(p, "\033[2m         %5d  %.*s\033[0m\n", hz, len, text);
+    return p + sprintf(p, "\033[2m         %s  %.*s\033[0m\n", band_freq_text(g_band, hz, freq), len, text);
 }
 
 void output_area_draw(const band *b, const char *status)

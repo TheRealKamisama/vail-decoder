@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,8 +21,12 @@ static const option_spec OPTIONS[] = {
     { 'b', "band",     "LO-HI" },
     { 's', "seconds",  "a number of seconds" },
     { 'r', "record",   "a file" },
+    { 'q', "iq",       NULL },
+    { 'f', "center",   "a frequency" },
+    { 'w', "swap-iq",  NULL },
+    { 't', "threads",  "a number of threads" },
     { 'R', "rate",     "a sample rate" },
-    { 'F', "format",   "s16 or f32" },
+    { 'F', "format",   "s16, f32, u8 or s8" },
     { 'n', "channels", "a number of channels" },
     { 'T', "view",     NULL },
     { 'p', "plain",    NULL },
@@ -44,14 +49,23 @@ void options_print_help(void)
 "  -l, --list            list the sound input devices and exit\n"
 "  -d, --device DEV      use this device: its number in the list, or part of its name\n"
 "  -c, --channel N       decode only this channel of the input (1 left, 2 right; default: mix them)\n"
-"  -b, --band LO-HI      only decode signals between LO and HI Hz (default: %d-%d)\n"
+"  -b, --band LO-HI      only show signals between LO and HI Hz (default: %d-%d)\n"
 "  -s, --seconds N       stop after N seconds of audio\n"
 "  -r, --record FILE     also record the audio to a WAV file (8 kHz, for replaying later)\n"
 "\n"
+"I/Q from an SDR (complex baseband: every CW signal in its whole span):\n"
+"  -q, --iq              the input is I/Q: two channels, I then Q. A recording from an SDR program\n"
+"                        (SDR Console, HDSDR, SDR#) is taken as I/Q without this\n"
+"  -f, --center FREQ     the frequency at the middle of the span, as 14040000, 14040k or 14.04M\n"
+"                        (default: from the recording; without one, frequencies are offsets)\n"
+"  -w, --swap-iq         I and Q are the other way round, so the spectrum is mirrored\n"
+"  -t, --threads N       engines decoding at once (default: one per processor)\n"
+"  With I/Q, --band is in kHz, as 14000-14070.\n"
+"\n"
 "Raw samples on stdin, always little-endian:\n"
-"  -R, --rate HZ         samples per second (default: 8000)\n"
-"  -F, --format FMT      s16 or f32 (default: s16)\n"
-"  -n, --channels N      interleaved channels (default: 1)\n"
+"  -R, --rate HZ         samples per second (default: 8000; with I/Q it must be given)\n"
+"  -F, --format FMT      s16, f32, u8 or s8 (default: s16; rtl_sdr writes u8)\n"
+"  -n, --channels N      interleaved channels (default: 1; I/Q is always 2)\n"
 "\n"
 "Output:\n"
 "  -T, --view            full-screen view, on the terminal whatever stdout is%s\n"
@@ -62,7 +76,8 @@ void options_print_help(void)
 "  -h, --help            show this help and exit\n"
 "  -V, --version         show the version and exit\n"
 "\n"
-"Each line of text is: time (UTC, or from the start of a file or stream), pitch in Hz, text.\n"
+"Each line of text is: time (UTC, or from the start of a file or stream), pitch in Hz or\n"
+"frequency in kHz, text.\n"
 "On a terminal, a sound device or a stream opens the full-screen view unless --plain is given.\n"
 "\n"
 "Examples:\n"
@@ -70,7 +85,9 @@ void options_print_help(void)
 "  vail-cli -T >> band.log                           watch it and keep a log\n"
 "  vail-cli | grep --line-buffered K1ABC             watch for a callsign\n"
 "  vail-cli recording.wav                            decode a recording\n"
-"  arecord -t raw -f S16_LE -r 48000 | vail-cli -R 48000 -\n",
+"  arecord -t raw -f S16_LE -r 48000 | vail-cli -R 48000 -\n"
+"  vail-cli \"08-Dec-2026 074654.242 21.038MHz.wav\"   decode a band recorded in SDR Console\n"
+"  rtl_sdr -f 14040000 -s 1024000 - | vail-cli -q -f 14040k -R 1024000 -F u8 -\n",
         BAND_MIN_HZ, BAND_MAX_HZ, view_available() ? "" : " (not in this build)");
 }
 
@@ -129,11 +146,26 @@ static int parse_int(const char *s, int lo, int hi, int *out)
     return 1;
 }
 
-static int parse_band(const char *s, int *lo, int *hi)
+static int parse_band(const char *s, double *lo, double *hi)
 {
     char end;
-    if (sscanf(s, "%d-%d%c", lo, hi, &end) != 2) return 0;
-    return *lo >= 0 && *lo < *hi && *lo <= BAND_MAX_HZ && *hi >= BAND_MIN_HZ;
+    if (sscanf(s, "%lf-%lf%c", lo, hi, &end) != 2) return 0;
+    return *lo < *hi && isfinite(*lo) && isfinite(*hi);
+}
+
+/* 14040000, 14040k, 14.04M or 14.04MHz */
+static int parse_frequency(const char *s, double *hz)
+{
+    char *end;
+    double v = strtod(s, &end), scale = 1;
+    if (end == s || !isfinite(v)) return 0;
+    if (*end == 'k' || *end == 'K') { scale = 1e3; end++; }
+    else if (*end == 'M') { scale = 1e6; end++; }
+    else if (*end == 'G') { scale = 1e9; end++; }
+    if ((end[0] == 'H' || end[0] == 'h') && (end[1] == 'z' || end[1] == 'Z')) end += 2;
+    if (*end) return 0;
+    *hz = v * scale;
+    return *hz > 0 && *hz < 1e12;
 }
 
 static int apply(options *o, const option_spec *spec, const char *v)
@@ -150,7 +182,16 @@ static int apply(options *o, const option_spec *spec, const char *v)
     case 'd': o->device = v; break;
     case 'r': o->recordPath = v; break;
     case 'b':
-        if (!parse_band(v, &o->lo, &o->hi)) return usage_error("not a band of audio frequencies: %s", v);
+        if (!parse_band(v, &o->lo, &o->hi)) return usage_error("not a band, LO-HI: %s", v);
+        o->bandGiven = 1;
+        break;
+    case 'q': o->iq = 1; break;
+    case 'w': o->swapIq = 1; break;
+    case 'f':
+        if (!parse_frequency(v, &o->center)) return usage_error("not a frequency, as 14040000, 14040k or 14.04M: %s", v);
+        break;
+    case 't':
+        if (!parse_int(v, 1, 64, &o->threads)) return usage_error("not a number of threads from 1 to 64: %s", v);
         break;
     case 'c':
         if (!parse_int(v, 1, 32, &o->channel)) return usage_error("not a channel, which counts from 1: %s", v);
@@ -160,7 +201,8 @@ static int apply(options *o, const option_spec *spec, const char *v)
         if (end == v || *end || !(o->seconds > 0 && o->seconds < 1e9)) return usage_error("not a number of seconds: %s", v);
         break;
     case 'R':
-        if (!parse_int(v, 4000, 768000, &o->raw.rate)) return usage_error("not a sample rate from 4000 to 768000: %s", v);
+        if (!parse_int(v, 4000, 100000000, &o->raw.rate)) return usage_error("not a sample rate from 4000: %s", v);
+        o->rateGiven = 1;
         break;
     case 'n':
         if (!parse_int(v, 1, 32, &o->raw.channels)) return usage_error("not a number of channels from 1 to 32: %s", v);
@@ -168,7 +210,9 @@ static int apply(options *o, const option_spec *spec, const char *v)
     case 'F':
         if (!strcmp(v, "s16")) o->raw.format = AUDIO_S16;
         else if (!strcmp(v, "f32")) o->raw.format = AUDIO_F32;
-        else return usage_error("not a sample format, which is s16 or f32: %s", v);
+        else if (!strcmp(v, "u8")) o->raw.format = AUDIO_U8;
+        else if (!strcmp(v, "s8")) o->raw.format = AUDIO_S8;
+        else return usage_error("not a sample format, which is s16, f32, u8 or s8: %s", v);
         break;
     default: break;
     }
@@ -239,8 +283,6 @@ int options_parse(int argc, char **argv, options *o)
 {
     int i, optionsDone = 0, rawGiven = 0;
     memset(o, 0, sizeof *o);
-    o->lo = BAND_MIN_HZ;
-    o->hi = BAND_MAX_HZ;
     o->raw.rate = VAIL_SAMPLE_RATE;
     o->raw.format = AUDIO_S16;
     o->raw.channels = 1;
@@ -265,10 +307,38 @@ int options_parse(int argc, char **argv, options *o)
     if (o->help || o->version || o->list) return 1;
 
     if (o->path && o->device) return usage_error("%s", "a file and a device cannot both be read");
-    if (rawGiven && !(o->path && !strcmp(o->path, "-")))
+    if (o->iq && !o->path && rawGiven && (o->raw.channels != 1 || o->raw.format != AUDIO_S16))
+        return usage_error("%s", "a device gives its own format: with --iq, only --rate goes with it");
+    if (rawGiven && !(o->path && !strcmp(o->path, "-")) && !(o->iq && !o->path))
         return usage_error("%s", "--rate, --format and --channels describe raw samples, so they need a FILE of -");
     if (o->path && !strcmp(o->path, "-") && o->channel > o->raw.channels)
         return usage_error("%s", "--channel is more than --channels");
+    if (o->iq && o->path && !strcmp(o->path, "-") && !o->rateGiven)
+        return usage_error("%s", "raw I/Q on stdin needs its sample rate: --rate");
     if (o->view && o->plain) return usage_error("%s", "--view and --plain cannot both be used");
+    return o->iq ? options_set_iq(o) : 1;
+}
+
+int options_set_iq(options *o)
+{
+    o->iq = 1;
+    if (o->raw.channels != 1 && o->raw.channels != 2) return usage_error("%s", "I/Q is two channels, I and Q");
+    if (o->channel) return usage_error("%s", "--channel picks one channel of audio, and I/Q needs both");
+    if (o->recordPath) return usage_error("%s", "--record is for audio; record I/Q in the SDR program");
+    o->raw.channels = 2;
+    return 1;
+}
+
+int options_set_audio(options *o)
+{
+    if (o->rateGiven && o->raw.rate > 768000)
+        return usage_error("%s", "audio is taken at up to 768000 samples per second; is it I/Q? Then add --iq");
+    if (o->center || o->swapIq) return usage_error("%s", "--center and --swap-iq are for I/Q input: add --iq");
+    if (!o->bandGiven) {
+        o->lo = BAND_MIN_HZ;
+        o->hi = BAND_MAX_HZ;
+    } else if (!(o->lo >= 0 && o->lo <= BAND_MAX_HZ && o->hi >= BAND_MIN_HZ)) {
+        return usage_error("%s", "--band is in Hz of audio, within 200-3900");
+    }
     return 1;
 }

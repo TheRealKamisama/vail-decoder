@@ -16,7 +16,6 @@
 
 #define KEEP_LINES   20000                   /* about two days of a busy band, at a little over 100 bytes each */
 #define STAMP_SIZE   9
-#define PREFIX_COLS  16                      /* "HH:MM:SS  1234  " in a line of the log */
 #define MIN_ROWS     9
 #define MIN_COLS     40
 #define MAX_SIGNALS  64
@@ -29,7 +28,7 @@
 
 typedef struct {
     char stamp[STAMP_SIZE];
-    int hz;
+    char freq[BAND_FREQ_TEXT];
     char *text;
 } log_line;
 
@@ -38,7 +37,9 @@ struct view {
     SCREEN *screen;
     int colored;
     char source[128];
-    int loHz, hiHz;
+    char band[64];
+    const band *b;
+    int prefixCols;                          /* "HH:MM:SS  1234  " in a line of the log */
     log_line *log;                           /* a ring */
     long total;                              /* lines ever added */
     long clearedAt;                          /* lines from here on are shown */
@@ -75,7 +76,7 @@ static FILE *open_terminal(const char *windowsName, const char *mode)
 #endif
 }
 
-view *view_open(const char *source, int loHz, int hiHz, const char **reason)
+view *view_open(const char *source, const char *bandText, const band *b, const char **reason)
 {
     view *v = calloc(1, sizeof *v);
 #ifndef _WIN32
@@ -119,8 +120,9 @@ view *view_open(const char *source, int loHz, int hiHz, const char **reason)
         v->colored = 1;
     }
     snprintf(v->source, sizeof v->source, "%s", source);
-    v->loHz = loHz;
-    v->hiHz = hiHz;
+    snprintf(v->band, sizeof v->band, "%s", bandText);
+    v->b = b;
+    v->prefixCols = STAMP_SIZE + band_freq_width(b) + 2;
     v->signalRows = 3;
     return v;
 
@@ -166,7 +168,7 @@ static long first_shown(const view *v)
     return v->clearedAt > kept ? v->clearedAt : kept;
 }
 
-void view_line(view *v, const char *stamp, int hz, const char *text)
+void view_line(view *v, const char *stamp, const char *freq, const char *text)
 {
     log_line *l = &v->log[v->total % KEEP_LINES];
     char *copy = malloc(strlen(text) + 1);
@@ -175,17 +177,17 @@ void view_line(view *v, const char *stamp, int hz, const char *text)
     free(l->text);
     l->text = copy;
     snprintf(l->stamp, sizeof l->stamp, "%s", stamp);
-    l->hz = hz;
+    snprintf(l->freq, sizeof l->freq, "%s", freq);
     v->total++;
     if (v->scroll > 0) v->scroll++;          /* what is on the screen stays there */
 }
 
-long view_print_lines(const view *v, void (*print)(const char *stamp, int hz, const char *text))
+long view_print_lines(const view *v, void (*print)(const char *stamp, const char *freq, const char *text))
 {
     long i, kept = oldest_kept(v);
     for (i = kept; i < v->total; i++) {
         const log_line *l = &v->log[i % KEEP_LINES];
-        print(l->stamp, l->hz, l->text);
+        print(l->stamp, l->freq, l->text);
     }
     return kept;
 }
@@ -274,7 +276,7 @@ static void format_level(const view_status *s, char *out, size_t size)
 static void draw_header(const view *v, const view_status *s)
 {
     char left[256], right[96], level[48];
-    snprintf(left, sizeof left, " vail-cli  %s  %d-%d Hz", v->source, v->loHz, v->hiHz);
+    snprintf(left, sizeof left, " vail-cli  %s  %s", v->source, v->band);
     format_level(s, level, sizeof level);
     snprintf(right, sizeof right, "  %s  %s", s->clock, level);
     draw_bar(v, 0, left, right);
@@ -314,11 +316,15 @@ static int draw_signals(view *v, const band *b, const view_status *s, int row, i
     attroff(A_BOLD);
     row++;
     attron(A_DIM);
-    mvaddnstr(row, 0, "     Hz  SNR  WPM  STATE   TEXT", cols);
+    {
+        char head[64];
+        snprintf(head, sizeof head, "  %*s  SNR  WPM  STATE   TEXT", band_freq_width(b), band_freq_unit(b));
+        mvaddnstr(row, 0, head, cols);
+    }
     attroff(A_DIM);
     row++;
     for (i = 0; i < want; i++, row++) {
-        char left[64];
+        char left[96], freq[BAND_FREQ_TEXT];
         int width;
         if (i >= shown) {
             if (i == 0 && !s->finished) {
@@ -328,8 +334,8 @@ static int draw_signals(view *v, const band *b, const view_status *s, int row, i
             }
             continue;
         }
-        width = snprintf(left, sizeof left, "  %5d %4d %4d  %-6s  ", sig[i].hz, sig[i].snr, sig[i].wpm,
-                         sig[i].decoding ? "decode" : "pause");
+        width = snprintf(left, sizeof left, "  %s %4d %4d  %-6s  ", band_freq_text(b, sig[i].hz, freq), sig[i].snr,
+                         sig[i].wpm, sig[i].decoding ? "decode" : "pause");
         if (sig[i].decoding && v->colored) attron(COLOR_PAIR(PAIR_LIVE));
         if (!sig[i].decoding) attron(A_DIM);
         mvaddnstr(row, 0, left, cols);
@@ -361,7 +367,7 @@ static int rows_of(const char *text, int width)
 }
 
 /* Draws a line so that its last row is on `bottom`, leaving out whatever would go above `top`. */
-static void draw_log_line(const log_line *l, int bottom, int top, int width, int rows)
+static void draw_log_line(const view *v, const log_line *l, int bottom, int top, int width, int rows)
 {
     const char *text = l->text;
     int row = bottom - rows + 1, r;
@@ -369,11 +375,11 @@ static void draw_log_line(const log_line *l, int bottom, int top, int width, int
         int n = fit_row(text, width);
         if (row >= top) {
             if (r == 0) {
-                char prefix[32];
-                snprintf(prefix, sizeof prefix, "%s %5d  ", l->stamp, l->hz);
+                char prefix[48];
+                snprintf(prefix, sizeof prefix, "%s %s  ", l->stamp, l->freq);
                 mvaddnstr(row, 0, prefix, COLS);
             }
-            mvaddnstr(row, PREFIX_COLS, text, n);
+            mvaddnstr(row, v->prefixCols, text, n);
         }
         text += n;
         while (*text == ' ') text++;
@@ -383,7 +389,7 @@ static void draw_log_line(const log_line *l, int bottom, int top, int width, int
 static void draw_log(const view *v, int row, int rows)
 {
     long first = first_shown(v), shown = v->total - first, i;
-    int width = COLS - PREFIX_COLS, bottom, used = 0;
+    int width = COLS - v->prefixCols, bottom, used = 0;
     char title[96];
     if (v->scroll > 0) snprintf(title, sizeof title, " LOG  %ld lines, %ld newer below", shown, v->scroll);
     else snprintf(title, sizeof title, " LOG  %ld line%s", shown, shown == 1 ? "" : "s");
@@ -403,7 +409,7 @@ static void draw_log(const view *v, int row, int rows)
     for (i = v->total - 1 - v->scroll; i >= first && bottom > row; i--) {
         const log_line *l = &v->log[i % KEEP_LINES];
         int need = rows_of(l->text, width);
-        draw_log_line(l, bottom, row + 1, width, need);
+        draw_log_line(v, l, bottom, row + 1, width, need);
         bottom -= need;
     }
 }
@@ -473,9 +479,9 @@ void view_draw(view *v, const band *b, const view_status *s)
 
 int view_available(void) { return 0; }
 
-view *view_open(const char *source, int loHz, int hiHz, const char **reason)
+view *view_open(const char *source, const char *bandText, const band *b, const char **reason)
 {
-    (void)source; (void)loHz; (void)hiHz;
+    (void)source; (void)bandText; (void)b;
     *reason = "this build has none, as ncurses was not found when it was built";
     return NULL;
 }
@@ -483,8 +489,8 @@ view *view_open(const char *source, int loHz, int hiHz, const char **reason)
 void view_close(view *v) { (void)v; }
 void view_free(view *v) { (void)v; }
 int  view_keys(view *v) { (void)v; return 0; }
-void view_line(view *v, const char *stamp, int hz, const char *text) { (void)v; (void)stamp; (void)hz; (void)text; }
+void view_line(view *v, const char *stamp, const char *freq, const char *text) { (void)v; (void)stamp; (void)freq; (void)text; }
 void view_draw(view *v, const band *b, const view_status *status) { (void)v; (void)b; (void)status; }
-long view_print_lines(const view *v, void (*print)(const char *, int, const char *)) { (void)v; (void)print; return 0; }
+long view_print_lines(const view *v, void (*print)(const char *, const char *, const char *)) { (void)v; (void)print; return 0; }
 
 #endif

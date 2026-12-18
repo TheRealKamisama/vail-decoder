@@ -8,14 +8,14 @@
 
 #define OUTPUT_STAMP_SIZE 9                  /* HH:MM:SS */
 
-/* wallClock: times are UTC rather than from the start of the audio. */
-void output_setup(int json, int wallClock);
+/* wallClock: times are UTC rather than from the start of the audio. b writes the frequencies. */
+void output_setup(int json, int wallClock, const band *b);
 
 /* The time of a line. */
 void output_stamp(const band_line *line, long nowFrame, char stamp[OUTPUT_STAMP_SIZE]);
 
 void output_line(const band_line *line, long nowFrame);
-void output_text(const char *stamp, int hz, const char *text);   /* a line that was held back */
+void output_text(const char *stamp, const char *freq, const char *text);   /* a line that was held back */
 
 /* Below the finished lines: each signal's unprinted text, then a status line. */
 void output_area_draw(const band *b, const char *status);

@@ -10,7 +10,7 @@ typedef struct audio audio;
 enum { AUDIO_END = -1, AUDIO_WAIT = 0, AUDIO_OK = 1 };
 
 /* How raw samples on stdin are laid out: always little-endian and interleaved. */
-typedef enum { AUDIO_S16, AUDIO_F32 } audio_format;
+typedef enum { AUDIO_S16, AUDIO_F32, AUDIO_U8, AUDIO_S8 } audio_format;   /* U8: 128 is zero, as rtl_sdr writes */
 
 typedef struct {
     int rate;                                /* samples per second, 4000 or more */

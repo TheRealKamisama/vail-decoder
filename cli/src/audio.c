@@ -247,7 +247,7 @@ audio *audio_open_stdin(const audio_raw *raw, int channel)
     a->kind = SRC_STDIN;
     a->channel = channel;
     a->raw = *raw;
-    a->frameBytes = raw->channels * (raw->format == AUDIO_F32 ? 4 : 2);
+    a->frameBytes = raw->channels * (raw->format == AUDIO_F32 ? 4 : raw->format == AUDIO_S16 ? 2 : 1);
     strcpy(a->name, "stdin");
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
@@ -329,6 +329,8 @@ static float raw_sample(const audio *a, const unsigned char *p)
         memcpy(&v, &bits, sizeof v);
         return isfinite(v) ? v : 0.0f;
     }
+    if (a->raw.format == AUDIO_U8) return (p[0] - 127.5f) / 128.0f;
+    if (a->raw.format == AUDIO_S8) return (int8_t)p[0] / 128.0f;
     return (int16_t)((unsigned)p[0] | (unsigned)p[1] << 8) / 32768.0f;
 }
 
@@ -345,7 +347,7 @@ static void fifo_put(audio *a, const float *in, int n)
 static void convert_pending(audio *a)
 {
     size_t frames = a->pendingBytes / (size_t)a->frameBytes, f;
-    int width = a->raw.format == AUDIO_F32 ? 4 : 2, c;
+    int width = a->raw.format == AUDIO_F32 ? 4 : a->raw.format == AUDIO_S16 ? 2 : 1, c;
     for (f = 0; f < frames; f++) {
         const unsigned char *p = a->pending + f * (size_t)a->frameBytes;
         if (a->channel) {

@@ -22,20 +22,21 @@ typedef struct {
 
 int view_available(void);
 
-/* source: what is being decoded. NULL if there is no terminal to use; reason then says why, for messages. */
-view *view_open(const char *source, int loHz, int hiHz, const char **reason);
+/* source: what is being decoded; range: what of it is shown, as "200-3900 Hz". The view shows frequencies as b writes them,
+ * and b must outlive it. NULL if there is no terminal to use; reason then says why, for messages. */
+view *view_open(const char *source, const char *range, const band *b, const char **reason);
 void  view_close(view *v);
 
 /* Handles the keys that have been pressed. Returns 1 once the user has asked to quit. */
 int   view_keys(view *v);
 
 /* Keeps a finished line for showing, and for printing with view_print_lines. */
-void  view_line(view *v, const char *stamp, int hz, const char *text);
+void  view_line(view *v, const char *stamp, const char *freq, const char *text);
 
 void  view_draw(view *v, const band *b, const view_status *status);
 
 /* Prints the lines kept, for use after closing the terminal side: returns how many no longer fitted and were lost. */
-long  view_print_lines(const view *v, void (*print)(const char *stamp, int hz, const char *text));
+long  view_print_lines(const view *v, void (*print)(const char *stamp, const char *freq, const char *text));
 
 /* Frees what is left after view_close. */
 void  view_free(view *v);
