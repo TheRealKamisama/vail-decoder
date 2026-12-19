@@ -241,25 +241,30 @@ int env_peak_move(Env *e)
 }
 
 /* LLR scale for frames that share noise: 1 / (1 + 2 x the summed power correlations of a frame with its
- * neighbours), from the FE window (02 §4.1) and hop */
+ * neighbours), from the FE window (02 §4.1) and hop. Shared by every instance: built by API_New, only read after. */
+static double kappa = 0.0;
+
+void env_init_tables(void)
+{
+    double w[FE_FFT_SIZE], e = 0.0, sum = 0.0;
+    int i, k;
+    if (kappa != 0.0) return;
+    for (i = 0; i < FE_FFT_SIZE; i++) {
+        double x = FE_TWO_PI * i / FE_FFT_SIZE, d = FE_TWO_PI * FE_WINDOW_CUTOFF * (i - FE_WINDOW_CENTER);
+        w[i] = (0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x)) * (d == 0.0 ? 1.0 : sin(d) / d);
+        e += w[i] * w[i];
+    }
+    for (k = 1; k * FE_HOP_SAMPLES < FE_FFT_SIZE; k++) {
+        double r = 0.0;
+        for (i = 0; i + k * FE_HOP_SAMPLES < FE_FFT_SIZE; i++) r += w[i] * w[i + k * FE_HOP_SAMPLES];
+        sum += (r / e) * (r / e);
+    }
+    kappa = 1.0 / (1.0 + 2.0 * sum);
+}
+
 static double lik_kappa(void)
 {
-    static double kappa = 0.0;
-    if (kappa == 0.0) {
-        double w[FE_FFT_SIZE], e = 0.0, sum = 0.0;
-        int i, k;
-        for (i = 0; i < FE_FFT_SIZE; i++) {
-            double x = FE_TWO_PI * i / FE_FFT_SIZE, d = FE_TWO_PI * FE_WINDOW_CUTOFF * (i - FE_WINDOW_CENTER);
-            w[i] = (0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x)) * (d == 0.0 ? 1.0 : sin(d) / d);
-            e += w[i] * w[i];
-        }
-        for (k = 1; k * FE_HOP_SAMPLES < FE_FFT_SIZE; k++) {
-            double r = 0.0;
-            for (i = 0; i + k * FE_HOP_SAMPLES < FE_FFT_SIZE; i++) r += w[i] * w[i + k * FE_HOP_SAMPLES];
-            sum += (r / e) * (r / e);
-        }
-        kappa = 1.0 / (1.0 + 2.0 * sum);
-    }
+    if (kappa == 0.0) env_init_tables();
     return kappa;
 }
 

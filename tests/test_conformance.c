@@ -593,6 +593,87 @@ static void test_iq(void)
     }
 }
 
+/* 8 kHz audio of text keyed at wpm on a tone of hz, with 1 s of noise before and 3 s after; returns the sample count */
+static long keyed_audio(const char *text, double wpm, double hz, int16_t *out, long max)
+{
+    double u = 1.2 / wpm, t = 1.0, end;
+    long n = 0, i;
+    const char *p;
+    static double on[512], off[512];
+    int nk = 0, k;
+    for (p = text; *p; p++) {
+        const char *code = NULL;
+        if (*p == ' ') { t += 4.0 * u; continue; }
+        for (k = 0; k < chr_table_size(); k++)
+            if (chr_table_out(k)[0] == *p && !chr_table_out(k)[1]) { code = chr_table_pattern(k); break; }
+        for (; code && *code && nk < 512; code++) {
+            on[nk] = t; t += (*code == '.' ? 1.0 : 3.0) * u; off[nk++] = t; t += u;
+        }
+        t += 2.0 * u;
+    }
+    end = t + 3.0;
+    for (i = 0, k = 0; i < max && i < (long)(end * 8000.0); i++, n++) {
+        double s = i / 8000.0, a = 0.0;
+        while (k < nk && off[k] < s) k++;
+        if (k < nk && s >= on[k]) a = 6000.0;
+        out[i] = (int16_t)lrint(a * sin(2.0 * M_PI * hz * s) + 600.0 * (t_urand() - 0.5));
+    }
+    return n;
+}
+
+/* every channel's id and text, as "id:text|..." */
+static void all_text(const vail_api *h, char *out, int cap)
+{
+    char text[4096];
+    int c, n = 0;
+    out[0] = 0;
+    for (c = 0; c < vail_channel_count_all(h); c++) {
+        int id, len = vail_channel_text(h, c, text, sizeof text, NULL, &id);
+        if (len > 0 && n + len + 16 < cap) n += sprintf(out + n, "%d:%s|", id, text);
+    }
+}
+
+static void feed(vail_fe *fe, vail_api *h, const int16_t *s, long n, long frame)
+{
+    float spec[N_BINS];
+    if ((frame + 1) * FE_HOP_SAMPLES > n) return;
+    memcpy(spec, vail_fe_process(fe, s + frame * FE_HOP_SAMPLES), sizeof spec);
+    API_Feed(h, spec);
+}
+
+/* Instances share nothing that changes (vail.h on threads): two fed frame by frame in turn, created in the other order,
+ * give each the text and channel ids it gives alone. */
+static void test_instances(void)
+{
+    static int16_t a[8000 * 40], b[8000 * 40];
+    static char alone[2][8192], both[2][8192];
+    long na = keyed_audio("CQ DE K1ABC K", 22.0, 700.0, a, 8000 * 40), nb = keyed_audio("TEST DE G4XYZ", 26.0, 950.0, b, 8000 * 40);
+    long f, frames = (na > nb ? na : nb) / FE_HOP_SAMPLES;
+    int i;
+    for (i = 0; i < 2; i++) {
+        vail_fe *fe = vail_fe_new();
+        vail_api *h = API_New();
+        for (f = 0; f < frames; f++) feed(fe, h, i ? b : a, i ? nb : na, f);
+        all_text(h, alone[i], sizeof alone[i]);
+        API_Free(h);
+        vail_fe_free(fe);
+    }
+    {
+        vail_fe *feB = vail_fe_new(), *feA = vail_fe_new();
+        vail_api *hB = API_New(), *hA = API_New();
+        for (f = 0; f < frames; f++) { feed(feA, hA, a, na, f); feed(feB, hB, b, nb, f); }
+        all_text(hA, both[0], sizeof both[0]);
+        all_text(hB, both[1], sizeof both[1]);
+        API_Free(hA); API_Free(hB);
+        vail_fe_free(feA); vail_fe_free(feB);
+    }
+    CHECK(strstr(alone[0], "K1ABC") && strstr(alone[1], "G4XYZ"), "decoded alone: '%s' and '%s'", alone[0], alone[1]);
+    CHECK(!strncmp(alone[0], "1:", 2) && !strncmp(alone[1], "1:", 2), "channel ids not counted per instance: '%s' '%s'",
+          alone[0], alone[1]);
+    for (i = 0; i < 2; i++)
+        CHECK(!strcmp(alone[i], both[i]), "instance %d alone '%s', beside another '%s'", i, alone[i], both[i]);
+}
+
 int main(void)
 {
     test_fe();
@@ -607,6 +688,7 @@ int main(void)
     test_cvd();
     test_cvd_conf();
     test_iq();
+    test_instances();
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

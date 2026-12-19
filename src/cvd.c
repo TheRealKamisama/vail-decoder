@@ -23,6 +23,7 @@ typedef struct {
     float logBranch[2];         /* log P(that element is a dot / a dash | another follows) */
 } TrieNode;
 
+/* shared by every instance: built by API_New, only read after (vail.h on threads) */
 static TrieNode g_trie[CVD_MAX_NODES];
 static int g_nTrie = 0;
 static int8_t g_lmSym[CHR_TABLE_LEN];        /* bigram symbol of each table entry, -1 for prosigns */
@@ -85,6 +86,11 @@ static void build_trie(void)
             g_trie[n].logBranch[e] = (float)(g_trie[n].child[e] >= 0 && cont > 0.0
                                              ? log(mass[g_trie[n].child[e]] / cont) : NEG);
     }
+}
+
+void cvd_init_tables(void)
+{
+    if (!g_nTrie) build_trie();
 }
 
 /* ---- duration hazards from STA's class scores */
@@ -230,7 +236,7 @@ void cvd_reset(Cvd *v, int step)
 
 void cvd_init(Cvd *v)
 {
-    if (!g_nTrie) build_trie();
+    cvd_init_tables();
     memset(v, 0, sizeof *v);
     conf_timing(v, 23.16);                                    /* STA's prior speed, until cvd_set_model */
     cvd_reset(v, 0);

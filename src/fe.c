@@ -5,22 +5,28 @@
 #include <string.h>
 #include "vail_internal.h"
 
+/* twiddle factors, shared by every instance: built by vail_fe_new and API_New, only read after (vail.h on threads) */
+static int ready = 0;
+static double cosT[FE_FFT_SIZE / 2], sinT[FE_FFT_SIZE / 2];
+
+void fe_init_tables(void)
+{
+    int i;
+    if (ready) return;
+    for (i = 0; i < FE_FFT_SIZE / 2; i++) {
+        cosT[i] = cos(FE_TWO_PI * i / FE_FFT_SIZE);
+        sinT[i] = sin(FE_TWO_PI * i / FE_FFT_SIZE);
+    }
+    ready = 1;
+}
+
 /* 1024-point real DFT, non-normalised, written back as interleaved re/im (02 §4.3).
  * Implemented as an in-place radix-2 complex FFT of 512 points plus the usual split step. */
 static void real_fft_inplace(float *x, int n)
 {
-    static int ready = 0;
-    static double cosT[FE_FFT_SIZE / 2], sinT[FE_FFT_SIZE / 2];
     int m = n / 2, i, j, k, len;
     double re[FE_FFT_SIZE / 2], im[FE_FFT_SIZE / 2];
 
-    if (!ready) {
-        for (i = 0; i < FE_FFT_SIZE / 2; i++) {
-            cosT[i] = cos(FE_TWO_PI * i / FE_FFT_SIZE);
-            sinT[i] = sin(FE_TWO_PI * i / FE_FFT_SIZE);
-        }
-        ready = 1;
-    }
     for (i = 0; i < m; i++) { re[i] = x[2 * i]; im[i] = x[2 * i + 1]; }
     for (i = 1, j = 0; i < m; i++) {                 /* bit reversal */
         int bit = m >> 1;
@@ -63,6 +69,7 @@ vail_fe *vail_fe_new(void)
     vail_fe *fe = calloc(1, sizeof *fe);
     int i;
     if (!fe) return NULL;
+    fe_init_tables();
     fe->window[FE_WINDOW_CENTER] = 1.0f;             /* 02 §4.1 */
     fe->window[0] = 0.0f;
     for (i = 1; i < FE_FFT_SIZE / 2; i++) {

@@ -27,6 +27,12 @@ enum {
 
 const char *vail_version(void);
 
+/* Threads: the engine starts none, and one instance (a vail_api or a vail_fe) must only be used by one thread at a time.
+ * Separate instances may run on separate threads at once: they share only lookup tables, built by the first API_New (the
+ * FE's also by the first vail_fe_new) and never written after. So let the first API_New return before any other thread
+ * uses the engine, for example by creating the instances, or just one, before starting the threads. Channel ids are
+ * counted per instance. The debug traces of vail_internal.h (vail_trace, vail_elems) are shared by all instances. */
+
 /* Spectrum front end (FE, 02). */
 typedef struct vail_fe vail_fe;
 vail_fe *vail_fe_new(void);
@@ -89,6 +95,7 @@ void API_ModeSet(vail_api *h, int v);
  * (characters plus materialised spaces), and of every channel. Return the string length. */
 int vail_current_text(const vail_api *h, char *buf, int cap);
 int vail_channel_count_all(const vail_api *h);
+/* id: the channel's number, 1, 2, ... in the order this instance created its channels; another instance has its own. */
 int vail_channel_text(const vail_api *h, int idx, char *buf, int cap, int *pitchHz, int *id);
 /* How many characters that channel's text has dropped from its front so far, as a full message does. A host that
  * follows the text moves its position back by the increase; repeating text makes this impossible to tell from the

@@ -4,8 +4,6 @@
 #include <string.h>
 #include "vail_internal.h"
 
-static int g_channelId = 0;
-
 void bcm_init(Bcm *b)
 {
     memset(b, 0, sizeof *b);
@@ -53,7 +51,7 @@ Channel *bcm_new_channel(Bcm *b, int bin)                  /* 03 §4.6 new-chann
     ch->msgA = malloc(sizeof(Msg));
     msg_init(ch->msgA);
     ch->bin = bin;
-    ch->id = ++g_channelId;
+    ch->id = ++b->lastChannelId;
     first = b->frameCount - BCM_REPLAY_INIT;
     if (first < 1) first = 1;
     ch->nextFrame = first;

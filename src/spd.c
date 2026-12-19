@@ -110,8 +110,8 @@ static void standard_hazards(double wpm, float *hz, double frameSd)
     sta_free(&tmp);
 }
 
-/* The fixed-speed models' hazards and the null models' are the same in every channel, so they are built once, as STA's
- * split prior is (the first spd_init must not run alongside another), and every channel reads them. */
+/* The fixed-speed models' hazards and the null models' are the same in every channel, so they are built once, by API_New
+ * as STA's split prior is, and every channel of every instance only reads them (vail.h on threads). */
 static float bankWpm[SPD_N];
 static float bankHz[SPD_N][SEG_ON_MAX + SEG_OFF_MAX + 1];
 static float nullHz[SPD_NULLS][SEG_ON_MAX + SEG_OFF_MAX + 1];
@@ -137,10 +137,15 @@ static void build_tables(void)
     tablesReady = 1;
 }
 
+void spd_init_tables(void)
+{
+    if (!tablesReady) build_tables();
+}
+
 void spd_init(Spd *p)
 {
     int k;
-    if (!tablesReady) build_tables();
+    spd_init_tables();
     memset(p, 0, sizeof *p);
     memcpy(p->wpm, bankWpm, sizeof p->wpm);
     for (k = 0; k <= SPD_CUR; k++) p->alpha[k][SEG_ON_MAX + SEG_OFF_MAX] = 1.0;           /* start in a long gap */

@@ -37,6 +37,15 @@ struct vail_fe {
     float out[FE_N_BINS];
 };
 
+/* Lookup tables shared by every instance are built once and only read after (vail.h on threads): API_New builds all of
+ * them, vail_fe_new the FE's, and each module builds its own on first use for callers that skip both (the tests). */
+void fe_init_tables(void);
+void env_init_tables(void);
+void sta_init_tables(void);
+void spd_init_tables(void);
+void cvd_init_tables(void);
+void wrd_init_tables(void);
+
 /* ------------------------------------------------------- primitives (04 §5) */
 typedef struct {
     float *ring;
@@ -720,6 +729,7 @@ typedef struct {
     float noiseFloor;
     float bandPeak;          /* peak-held strongest bin power (BCM_PEAK_DECAY: 20 dB in about 25 s) */
     Channel *currentChannel;
+    int lastChannelId;       /* channel ids are counted per instance */
 } Bcm;
 
 void bcm_init(Bcm *b);

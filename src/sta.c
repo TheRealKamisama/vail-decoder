@@ -68,6 +68,7 @@ static const float STA_GAP_SPLIT_PRIOR[8][8] = {
 #define STA_TUNE_VAR_PRIOR_REF 0
 #endif
 
+/* shared by every instance: built by API_New, only read after (vail.h on threads) */
 static float STA_SPLIT_PRIOR[512];
 static int splitPriorReady = 0;
 
@@ -85,6 +86,11 @@ static void build_split_prior(void)                        /* 05 §8.6 */
     splitPriorReady = 1;
 }
 
+void sta_init_tables(void)
+{
+    if (!splitPriorReady) build_split_prior();
+}
+
 void sta_reset(Sta *s)
 {
     memcpy(s->covariance, STA_COV_PRIOR, sizeof s->covariance);
@@ -96,7 +102,7 @@ void sta_reset(Sta *s)
 void sta_init(Sta *s)
 {
     memset(s, 0, sizeof *s);
-    if (!splitPriorReady) build_split_prior();
+    sta_init_tables();
     memcpy(s->means, STA_MEAN_INIT, sizeof s->means);
     sta_reset(s);
     s->learningPhase = 1;

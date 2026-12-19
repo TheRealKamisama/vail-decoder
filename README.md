@@ -82,7 +82,10 @@ To build the engine into a firmware or an app, compile the `.c` files in `src/` 
 - **What it does not do:** no threads, callbacks, file or audio I/O. The host supplies 8 kHz samples and polls for
   text.
 - **Resources:** about 180 KB per live channel, and about 350× real time on one desktop core, in double-precision math.
-- **Threads:** a channel counter and lookup tables are shared by all instances, so use the engine from one thread.
+- **Threads:** one instance (a `vail_api` or a `vail_fe`) is used by one thread at a time, and separate instances can run
+  on separate threads at once. They share only lookup tables, built by the first `API_New` and never written after, so
+  let that call return before other threads use the engine (create the instances, or just one, before starting the
+  threads). Channel ids are counted per instance: two instances can both have a channel 1.
 
 ```c
 #include "vail.h"

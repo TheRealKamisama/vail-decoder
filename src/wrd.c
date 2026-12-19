@@ -203,7 +203,8 @@ static void callsign_grammar(Builder *b, int root, float s)
     append_edge(b, p4, root, s * (WRD_CS_C + WRD_CS_I + WRD_CS_F));
 }
 
-/* The global model is built once; every instance deep-copies it (07 §3.2). */
+/* The global model is built once, by API_New, and every instance deep-copies it (07 §3.2); it is only read after (vail.h
+ * on threads). */
 static HState *g_states; static int g_nStates;
 static Selector *g_selectors; static int g_nSelectors;
 
@@ -273,6 +274,11 @@ static void build_global_model(void)
     free(b.n);
 }
 
+void wrd_init_tables(void)
+{
+    if (!g_states) build_global_model();
+}
+
 /* relocate a pointer from the global model into this instance */
 static HState *relocate(const Wrd *w, const HState *p)
 {
@@ -296,7 +302,7 @@ static void rescore(Wrd *w)                                /* 07 §4.9 */
 void wrd_init(Wrd *w)
 {
     int i, j;
-    if (!g_states) build_global_model();
+    wrd_init_tables();
     memset(w, 0, sizeof *w);
     w->nStates = g_nStates;
     w->nSelectors = g_nSelectors;
