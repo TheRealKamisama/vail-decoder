@@ -689,7 +689,8 @@ void band_feed_iq(band *b, const float *iq)
         b->dithered = realloc(b->dithered, (size_t)n * 2 * sizeof(float));
         if (!b->dithered) abort();
     }
-    for (i = 0; i < 2 * n; i++) b->dithered[i] = (iq ? iq[i] : 0.0f) + dither_sample(b);
+    if (iq) for (i = 0; i < 2 * n; i++) b->dithered[i] = iq[i] + dither_sample(b);
+    else memset(b->dithered, 0, (size_t)n * 2 * sizeof(float));   /* the drain: silence, which no channel starts on */
     memcpy(b->batch + (size_t)b->batchFill * (size_t)b->nBins, vail_iq_process(b->iqfe, b->dithered),
            (size_t)b->nBins * sizeof(float));
     if (++b->batchFill == b->batchCap) run_batch(b);
