@@ -45,18 +45,18 @@ the wrong copy, and that counts as a duplicate.
 
 ## Results
 
-vail-cli at the commit that adds this file, with 4 threads (stations recalled, character error rate, false characters a
+vail-cli as it is now, with 4 threads (stations recalled, character error rate, false characters a
 minute), and the first version of the I/Q skimmer for comparison:
 
 | Scenario | Stations | Recall | CER | False / min | First version: recall | CER |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | band | 40 | 80 % | 22.1 % | 0.0 | 50 % | 51.8 % |
-| clean | 20 | 100 % | 5.7 % | 2.0 | 70 % | 32.2 % |
-| crowded | 70 | 59 % | 32.5 % | 0.0 | 39 % | 45.9 % |
+| clean | 20 | 100 % | 5.8 % | 0.0 | 70 % | 32.2 % |
+| crowded | 70 | 59 % | 32.6 % | 0.0 | 39 % | 45.9 % |
 | fading | 40 | 78 % | 29.8 % | 0.5 | 55 % | 43.3 % |
-| timing | 40 | 95 % | 7.1 % | 1.5 | 78 % | 25.2 % |
-| weak | 30 | 77 % | 21.1 % | 0.5 | 70 % | 25.7 % |
-| all | 240 | 77 % | 22.1 % | 0.8 | 56 % | 39.2 % |
+| timing | 40 | 95 % | 7.1 % | 0.0 | 78 % | 25.2 % |
+| weak | 30 | 77 % | 21.1 % | 0.0 | 70 % | 25.7 % |
+| all | 240 | 77 % | 22.2 % | 0.1 | 56 % | 39.2 % |
 
 What is left, by cause: stations within a few Hz of each other that send at once (the crowded band's pile-up: no
 frequency-domain decoder separates them); weak stations, which the engine decodes as it does in audio (`tools/weak.py`); fading;

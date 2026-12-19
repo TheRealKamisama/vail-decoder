@@ -117,8 +117,8 @@ one, frequencies are offsets from the centre. `--iq` (`-q`) reads raw I/Q on std
 f32, with `--rate`) or from a two-channel sound device. If the spectrum comes out mirrored, `--swap-iq` swaps I and Q.
 
 The work grows with the width decoded, which `--band` narrows, in kHz with I/Q. On a 4-core laptop (Zen 2), a 96 kHz
-recording of 20 m decodes at 7 times real time and one of a busy 15 m at 4.5 times; 250 kS/s from an RTL-SDR over the 70 kHz of
-the CW segment decodes at 5.7 times real time.
+recording of 20 m decodes at 14 times real time in 240 MB, and one of a busy 15 m at 7 times in 440 MB; 250 kS/s from an
+RTL-SDR over the 70 kHz of the CW segment decodes at 9 times real time.
 
 `tools/iqgen.py` and `tools/iqscore.py` in the repository measure the skimmer on synthetic bands with a known text
 ([docs/iq-bench.md](../docs/iq-bench.md)).
