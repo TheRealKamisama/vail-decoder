@@ -718,6 +718,15 @@ void band_finish(band *b)
     for (i = 0; i < b->nTracks; i++) print_all(b, b->tracks[i]);
 }
 
+/* The engine's class for the newest word is a guess until another word follows it or the over ends, and it guesses
+ * a callsign for most words it has only begun (CQ, K, a first letter), so live text leaves that word plain. A printed
+ * line waits for 26 more characters, or for 1.5 s without new text, which is normally after the over has closed. */
+static void plain_newest_word(const char *text, unsigned char *types, int len)
+{
+    while (len > 0 && text[len - 1] == ' ') len--;
+    while (len > 0 && text[len - 1] != ' ') types[--len] = VAIL_WORD_GENERIC;
+}
+
 int band_signals(const band *b, band_signal *out, int max, int unprintedOnly)
 {
     char tidy[TEXT_TIDY_SIZE(TEXT_CAP)];
@@ -734,6 +743,7 @@ int band_signals(const band *b, band_signal *out, int max, int unprintedOnly)
             from = offset_of_char(t->text, t->len, t->printed);
         }
         len = text_tidy(t->text + from, t->types + from, t->len - from, tidy, tidyTypes);
+        plain_newest_word(tidy, tidyTypes, len);
         cut = len < BAND_LIVE_TEXT ? 0 : len - (BAND_LIVE_TEXT - 1);   /* the newest text is what is kept */
         s.hz = bin_hz(b, t->bin);
         s.snr = t->snr;

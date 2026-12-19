@@ -59,6 +59,7 @@ without it. Whether a channel is Morse at all is the engine's to say (`vail_chan
 mean while the line's text came in), and `--all` shows it. Callsigns are highlighted from the engine's word classes
 (`vail_channel_chars`: one `vail_char` per byte of `vail_channel_text`), which `band.c` keeps beside the text and
 `text_tidy` carries through; only the view shows them, and `--json` lists them, so plain output never has escape codes.
+`WRD` takes most words it has only begun for callsigns, so the live text (`band_signals`) leaves the newest word plain.
 
 ## Versions and releases
 

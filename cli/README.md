@@ -21,7 +21,7 @@ $ vail-cli -d "USB Audio"
 ```
 
 Each signal has a row that updates in place, and finished lines collect in the log below. Words the decoder takes for
-callsigns are highlighted, in bold magenta (bold with `NO_COLOR`). When you quit, the terminal comes back as it was and the
+callsigns are highlighted, in bold magenta (bold with `NO_COLOR`), once the next word has begun. When you quit, the terminal comes back as it was and the
 lines are printed there, so nothing is lost with the screen.
 
 Send stdout anywhere else and it is finished lines of text, always clean:

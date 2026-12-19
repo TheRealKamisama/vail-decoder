@@ -49,7 +49,8 @@ typedef struct {
     float score;
     int decoding;                            /* else it has paused */
     char text[BAND_LIVE_TEXT];               /* its newest text, which may still change */
-    unsigned char types[BAND_LIVE_TEXT];     /* as band_line.types */
+    unsigned char types[BAND_LIVE_TEXT];     /* as band_line.types, but the newest word is VAIL_WORD_GENERIC: the
+                                                engine's class for it is a guess until another word follows */
 } band_signal;
 
 band *band_new(const band_setup *setup, band_line_fn *onLine, void *ctx);
