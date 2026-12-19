@@ -42,8 +42,9 @@ void options_print_help(void)
     printf(
 "usage: vail-cli [options] [FILE]\n"
 "\n"
-"Decodes every CW (Morse) signal in the audio passband at once. It listens to the default sound\n"
-"input, or reads FILE: a WAV, FLAC or MP3 recording, or - for raw samples on stdin.\n"
+"Decodes every CW (Morse) signal in the audio passband, or in the whole span of an SDR's I/Q, at\n"
+"once. It listens to the default sound input, or reads FILE: a WAV, FLAC or MP3 recording, or - for\n"
+"raw samples on stdin.\n"
 "\n"
 "Input:\n"
 "  -l, --list            list the sound input devices and exit\n"
@@ -86,8 +87,8 @@ void options_print_help(void)
 "  vail-cli | grep --line-buffered K1ABC             watch for a callsign\n"
 "  vail-cli recording.wav                            decode a recording\n"
 "  arecord -t raw -f S16_LE -r 48000 | vail-cli -R 48000 -\n"
-"  vail-cli \"08-Dec-2026 074654.242 21.038MHz.wav\"   decode a band recorded in SDR Console\n"
-"  rtl_sdr -f 14040000 -s 1024000 - | vail-cli -q -f 14040k -R 1024000 -F u8 -\n",
+"  vail-cli \"01-Jan-2027 120000.000 14.040MHz.wav\"   decode a band recorded in SDR Console\n"
+"  rtl_sdr -f 14040000 -s 250000 - | vail-cli -q -f 14040k -R 250000 -F u8 -b 14000-14070 -\n",
         BAND_MIN_HZ, BAND_MAX_HZ, view_available() ? "" : " (not in this build)");
 }
 

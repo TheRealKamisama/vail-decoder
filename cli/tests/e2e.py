@@ -644,7 +644,7 @@ def check_option_forms():
             problems.append("-ab 1000-2000 gave nothing")
     for args, wants in ((["--jsn"], "--json"), (["--devcie", "x"], "--device"), (["--bnad=1-2"], "--band"),
                         (["--plain=yes"], "no value"), (["-T", "-p"], "both"), (["-z"], "-z"),
-                        (["-R", "48000", "x.wav"], "FILE of -"), (["-R", "48000"], "FILE of -"), (["-F", "s8", "-"], "s16 or f32"),
+                        (["-R", "48000", "x.wav"], "FILE of -"), (["-R", "48000"], "FILE of -"), (["-F", "s24", "-"], "u8 or s8"),
                         (["-R", "10", "-"], "sample rate"), (["-s", "0"], "seconds"), (["-c", "0"], "channel"),
                         (["-n", "1", "-c", "2", "-"], "--channels")):
         r = subprocess.run([CLI, *args], capture_output=True, text=True, input="")
