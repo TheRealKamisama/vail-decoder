@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* vail-cli — decode every CW signal a rig's sound card can hear.
+/* vail-cli — decode every CW signal a rig's sound card or an SDR can hear.
  *
  * stdout carries finished lines and nothing else, unless it is the terminal. There, a full-screen view (view.c, where
  * ncurses was found) or a live area below the lines (output.c) shows what is being heard. */

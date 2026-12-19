@@ -7,10 +7,11 @@ the telegraph and the code.
 | Part | What it is |
 | --- | --- |
 | `src/` | **The engine.** Nothing else here is needed to use it. See [Library use](#library-use). |
-| [`cli/`](cli/README.md) | **vail-cli**, a product built on the engine: a CW skimmer for the terminal, on Linux, macOS and Windows, that decodes every signal a rig's sound card can hear. |
+| [`cli/`](cli/README.md) | **vail-cli**, a product built on the engine: a CW skimmer for the terminal, on Linux, macOS and Windows, that decodes every signal a rig's sound card or an SDR can hear. |
 
 vail takes 8 kHz audio. It finds every CW signal in the 200–1200 Hz band, follows each one in its
 own channel, learns each sender's timing, and produces text that is revised as more context arrives.
+Its I/Q front end takes an SDR's complex baseband instead, so that engines side by side can decode a whole span.
 
 ## Features
 
@@ -32,8 +33,8 @@ own channel, learns each sender's timing, and produces text that is revised as m
 - **Character and word decoding.** Only codes of the table can come out. A word-level Viterbi pass
   over a template graph (dictionary words, reports, prosigns, callsign grammar) places word boundaries.
 - **Streaming and bounded.** One 10.625 ms frame (85 samples) per call. No threads and no callbacks.
-  Each message holds at most 500 characters. About 350× real time on one core, about 180 KB per live
-  channel.
+  Each message holds at most 500 characters. About 150× real time on one core with two stations in the
+  passband, about 235 KB per live channel.
 - **Host-friendly text output.** The host can poll a delete count and append the new characters,
   and its copy of the text then matches the decoder's revised message exactly.
 
@@ -81,11 +82,13 @@ To build the engine into a firmware or an app, compile the `.c` files in `src/` 
   `fprintf` and `fputc` are only for the debug traces, which stay off unless a tool asks for them.
 - **What it does not do:** no threads, callbacks, file or audio I/O. The host supplies 8 kHz samples and polls for
   text.
-- **Resources:** about 180 KB per live channel, and about 350× real time on one desktop core, in double-precision math.
-- **Threads:** one instance (a `vail_api` or a `vail_fe`) is used by one thread at a time, and separate instances can run
-  on separate threads at once. They share only lookup tables, built by the first `API_New` and never written after, so
-  let that call return before other threads use the engine (create the instances, or just one, before starting the
-  threads). Channel ids are counted per instance: two instances can both have a channel 1.
+- **Resources:** about 235 KB per live channel and 100 KB for an engine with none. On one desktop core (Zen 2), in
+  double-precision math, an engine and its FE run at about 700× real time on noise, 150× with two stations in the
+  passband and 56× with six; `tools/bench.sh` measures it.
+- **Threads:** one instance (a `vail_api`, a `vail_fe` or a `vail_iq`) is used by one thread at a time, and separate
+  instances can run on separate threads at once. They share only lookup tables, built by the first `API_New` and never
+  written after, so let that call return before other threads use the engine (create the instances, or just one, before
+  starting the threads). Channel ids are counted per instance: two instances can both have a channel 1.
 
 ```c
 #include "vail.h"
@@ -115,6 +118,12 @@ how far a channel's keying is Morse, as a log-odds, so that a host can leave out
 data modes ([docs/engine-confidence.md](docs/engine-confidence.md)). Each `vail_char` carries a `confidence`, how sure the
 decoder was of that letter, so that a host can fade the ones it guessed ([docs/char-confidence.md](docs/char-confidence.md)).
 See `src/vail.h`.
+
+For I/Q, `vail_iq_new(rate)` takes the place of `vail_fe` at the SDR's sample rate. Each `vail_iq_process` takes
+`vail_iq_hop(q)` complex samples, a number that varies so that frames keep the 10.625 ms pace at any rate, and returns
+the spectrum of the whole span, with FE's window and levels in bins 7.8125 Hz apart (or as near as the FFT's size
+allows). Any `VAIL_N_BINS` consecutive bins of it are what `API_Feed` takes, so an engine decodes any 1 kHz of the span:
+vail-cli gives each slice of the span its own.
 
 ## Architecture
 

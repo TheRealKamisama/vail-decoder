@@ -187,8 +187,9 @@ sound card ─ miniaudio ─ 8 kHz mono ─ FFT ─┬─ slice 1 ─ vail engin
                                            └─ slice 5 ─ vail engine ─┘
 ```
 
-In `src/`: `audio.c` gets samples, `band.c` turns them into lines, `text.c` tidies them, `output.c` writes stdout,
-`view.c` is the full-screen view, `options.c` is the command line, and `main.c` runs it all.
+In `src/`: `audio.c` gets samples and `iqin.c` I/Q, `band.c` turns them into lines, `pool.c` runs the engines on several
+threads, `text.c` tidies the text, `output.c` writes stdout, `view.c` is the full-screen view, `report.c` gives messages on
+stderr, `options.c` is the command line, and `main.c` runs it all.
 
 - **One engine sees 1 kHz, so five share the band.** vail decodes 128 bins of a 1024-point FFT. Instead of
   mixing audio down five times, one FFT is run and overlapping slices of its spectrum go to five unmodified
