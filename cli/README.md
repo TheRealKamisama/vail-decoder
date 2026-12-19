@@ -1,7 +1,8 @@
 # vail-cli
 
-Decode every CW (Morse) signal your rig's sound card can hear. Think of it as a command-line CW Skimmer, built on the
-[vail engine](../README.md) in this repository. It runs on Linux, macOS and Windows.
+Decode every CW (Morse) signal your rig's sound card can hear, or every one across an SDR's whole span from its I/Q. Think of
+it as a command-line CW skimmer, built on the [vail engine](../README.md) in this repository. It runs on Linux, macOS and
+Windows.
 
 ```console
 $ vail-cli -d "USB Audio"
@@ -34,6 +35,9 @@ vail-cli --plain                             # lines on the terminal, as for a s
 
 arecord -t raw -f S16_LE -r 48000 | vail-cli -R 48000 -      # raw samples from any program
 rtl_fm -M usb -f 7.03M -s 8k | vail-cli -                    # 8 kHz, 16-bit mono is the default
+
+vail-cli "01-Jan-2027 120000.000 14.040MHz.wav"              # every CW signal in an SDR Console recording
+rtl_sdr -f 14040000 -s 250000 - | vail-cli -q -f 14040k -R 250000 -F u8 -b 14000-14070 -    # live, from an RTL-SDR
 ```
 
 ## Use
@@ -45,14 +49,23 @@ Input:
   -l, --list            list the sound input devices and exit
   -d, --device DEV      use this device: its number in the list, or part of its name
   -c, --channel N       decode only this channel of the input (1 left, 2 right; default: mix them)
-  -b, --band LO-HI      only decode signals between LO and HI Hz (default: 200-3900)
+  -b, --band LO-HI      only show signals between LO and HI Hz (default: 200-3900)
   -s, --seconds N       stop after N seconds of audio
   -r, --record FILE     also record the audio to a WAV file (8 kHz, for replaying later)
 
+I/Q from an SDR (complex baseband: every CW signal in its whole span):
+  -q, --iq              the input is I/Q: two channels, I then Q. A recording from an SDR program
+                        (SDR Console, HDSDR, SDR#) is taken as I/Q without this
+  -f, --center FREQ     the frequency at the middle of the span, as 14040000, 14040k or 14.04M
+                        (default: from the recording; without one, frequencies are offsets)
+  -w, --swap-iq         I and Q are the other way round, so the spectrum is mirrored
+  -t, --threads N       engines decoding at once (default: one per processor)
+  With I/Q, --band is in kHz, as 14000-14070.
+
 Raw samples on stdin, always little-endian:
-  -R, --rate HZ         samples per second (default: 8000)
-  -F, --format FMT      s16 or f32 (default: s16)
-  -n, --channels N      interleaved channels (default: 1)
+  -R, --rate HZ         samples per second (default: 8000; with I/Q it must be given)
+  -F, --format FMT      s16, f32, u8 or s8 (default: s16; rtl_sdr writes u8)
+  -n, --channels N      interleaved channels (default: 1; I/Q is always 2)
 
 Output:
   -T, --view            full-screen view, on the terminal whatever stdout is
@@ -71,9 +84,10 @@ are mixed unless `--channel` picks one, so dual-receiver rigs decode both receiv
 Keys in the view: `q` quits, `c` clears the log, the arrows, `PgUp`, `PgDn`, `Home` and `End` scroll it, and `?` shows help. The
 SNR column is the engine's own estimate, in its narrow bandwidth, so it reads higher than an SNR in 2500 Hz.
 
-Text can be revised as the decoder learns more, so a line is printed only once it is final: when a signal has been quiet for 4
-seconds, or as soon as 60 characters are beyond the decoder's reach. Each line is the time the text started (UTC, or from the
-start of a file or stream), the pitch in Hz, and the text. Prosigns are written `<AR>`, `<SK>`, `<BK>`.
+Text can be revised as the decoder learns more, so a line is printed only once it is final: when no new text has come for 1.5
+seconds, as at the end of each over, or as soon as 60 characters are beyond the decoder's reach. Each line is the time the text
+started (UTC, or from the start of a file or stream), the pitch in Hz (with I/Q, the frequency in kHz), and the text. Prosigns
+are written `<AR>`, `<SK>`, `<BK>`.
 
 If `vail-cli -` is left with nothing on stdin, or its stream goes quiet, Ctrl+C and the view's keys still work.
 
@@ -81,6 +95,33 @@ Exit status is 0 on success, on Ctrl+C, or when whatever was reading the output 
 runtime error such as a missing device, a device that stops, output that cannot be written, or `--view` with no terminal to
 use, and 2 on a usage error. If a recording cannot be written, that is reported at once, decoding goes on without it, and the
 status is 1.
+
+## I/Q from an SDR
+
+Given I/Q, the complex baseband of an SDR, vail-cli decodes every CW signal in the SDR's whole span at once: 96 kHz of I/Q is
+96 kHz of band. The span is cut into 1 kHz slices, each decoded by its own engine on a pool of threads (`--threads`, one per
+processor by default), and each line gives the signal's frequency in kHz:
+
+```console
+$ vail-cli --plain 20m.wav                 # a recording from SDR Console, 96 kHz around 14.040 MHz
+00:01:43 14047.11  JF1WQC
+00:01:48 14034.05  CQPO TADEJ O4FDA/1 K
+00:02:01 14024.05  R1FWN RI M OC BDR RR<SK>R S98
+00:02:21 14033.64  AA9VFG
+00:02:29 14034.05  DE DS4FET M DS4F ET M
+```
+
+A two-channel WAV or RF64 recording that says its centre frequency is taken as I/Q by itself: SDR Console and HDSDR write it in
+an `auxi` chunk, and a name such as `14.040MHz`, `14040kHz` or `_14040000Hz` will do. `--center` gives it otherwise; without
+one, frequencies are offsets from the centre. `--iq` (`-q`) reads raw I/Q on stdin (u8 as `rtl_sdr` writes it, s8, s16 or
+f32, with `--rate`) or from a two-channel sound device. If the spectrum comes out mirrored, `--swap-iq` swaps I and Q.
+
+The work grows with the width decoded, which `--band` narrows, in kHz with I/Q. On a 4-core laptop (Zen 2), a 96 kHz
+recording of 20 m decodes at 7 times real time and one of a busy 15 m at 4.5 times; 250 kS/s from an RTL-SDR over the 70 kHz of
+the CW segment decodes at 5.7 times real time.
+
+`tools/iqgen.py` and `tools/iqscore.py` in the repository measure the skimmer on synthetic bands with a known text
+([docs/iq-bench.md](../docs/iq-bench.md)).
 
 ## Text that is not Morse
 

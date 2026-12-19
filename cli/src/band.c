@@ -37,8 +37,10 @@
 #define REVISABLE_CHARS  WRD_WINDOW_MAX
 
 #define LINE_CHARS   60                     /* characters on a line, spaces not counted */
-#define QUIET_FRAMES 141                    /* 1.5 s without new text ends a line: stations in a QSO answer sooner than 4 s,
-                                               and each over is a line of its own */
+#define QUIET_FRAMES 141                    /* 1.5 s without new text ends a line of OVER_CHARS or more: stations in a QSO
+                                               answer sooner than 4 s, and each over is a line of its own */
+#define OVER_CHARS   8                      /* ... while a shorter one, as from a slow or fading sender, waits */
+#define LONG_QUIET_FRAMES 376               /* 4 s, for any line */
 #define DRAIN_FRAMES 377                    /* 4 s of silence lets the engines finish */
 #define TEXT_CAP     (3 * MSG_CAPACITY + 8) /* a character renders to at most 3 bytes */
 #define TWIN_BINS    2                      /* 16 Hz: in an overlap of slices, two engines hear one signal this close */
@@ -558,7 +560,9 @@ static void settle(band *b, int check)
         }
         while (is_station(t) && count_chars(t->text, t->len) - REVISABLE_CHARS - t->printed >= LINE_CHARS)
             print_line(b, t);
-        if (is_station(t) && b->frame - t->changed >= QUIET_FRAMES) print_all(b, t);
+        if (is_station(t) && b->frame - t->changed >= QUIET_FRAMES
+            && (b->frame - t->changed >= LONG_QUIET_FRAMES || t->chars - t->printed >= OVER_CHARS))
+            print_all(b, t);
     }
 }
 

@@ -1,7 +1,7 @@
 .\" SPDX-License-Identifier: GPL-3.0-or-later
 .TH VAIL-CLI 1 "2026-11-07" "vail-cli 0.1.0" "User Commands"
 .SH NAME
-vail-cli \- decode every CW (Morse) signal a sound card can hear
+vail-cli \- decode every CW (Morse) signal a sound card or an SDR can hear
 .SH SYNOPSIS
 .B vail-cli
 .RI [ options ]
@@ -10,6 +10,9 @@ vail-cli \- decode every CW (Morse) signal a sound card can hear
 .B vail-cli
 decodes all CW signals between 200 and 3900 Hz at once, using the vail engine, and shows what they send. It
 listens to the system's default sound input unless told otherwise.
+.PP
+Given I/Q (complex baseband) from an SDR, it decodes every CW signal across the SDR's whole span instead: see
+.BR "I/Q FROM AN SDR" .
 .PP
 A
 .I file
@@ -37,7 +40,8 @@ Only decode signals between
 .I LO
 and
 .I HI
-Hz.
+Hz; with I/Q, kHz, as
+.BR 14000\-14070 .
 .TP
 .BR \-s ", " \-\-seconds " " \fIN\fR
 Stop after
@@ -46,6 +50,42 @@ seconds of audio.
 .TP
 .BR \-r ", " \-\-record " " \fIFILE\fR
 Also record the audio to a WAV file, at 8 kHz, for replaying later.
+.SH I/Q FROM AN SDR
+I/Q is two channels, I then Q, of an SDR's complex baseband: a span as wide as its sample rate, centred on the frequency
+it is tuned to. The span is cut into slices of 1 kHz, each decoded by its own engine, so every CW signal in it is decoded
+at once and shown with its frequency in kHz. A two-channel WAV or RF64 recording that says its centre frequency, as
+SDR Console, HDSDR and SDR# write them (in an
+.B auxi
+chunk, or in the file name as in
+.BR "14.040MHz" ,
+.B 14040kHz
+or
+.BR _14040000Hz ),
+is taken as I/Q without
+.BR \-\-iq .
+Any sample rate of 8000 Hz or more will do; the work grows with the width decoded, which
+.B \-\-band
+narrows.
+.TP
+.BR \-q ", " \-\-iq
+The input is I/Q: a recording, raw samples on standard input, or a two-channel sound device such as an SDR that appears
+as one. On standard input,
+.B \-\-rate
+must be given.
+.TP
+.BR \-f ", " \-\-center " " \fIFREQ\fR
+The frequency at the middle of the span, in Hz or with a suffix:
+.BR 14040000 ,
+.B 14040k
+and
+.B 14.04M
+are the same. By default it is read from the recording; without one, frequencies are shown as offsets from the centre.
+.TP
+.BR \-w ", " \-\-swap\-iq
+I and Q are the other way round, so that the spectrum is mirrored: signals above the centre appear below it.
+.TP
+.BR \-t ", " \-\-threads " " \fIN\fR
+How many engines decode at once, on separate threads. The default is one per processor.
 .SH RAW SAMPLES
 These describe the samples on standard input, with a
 .I file
@@ -54,16 +94,22 @@ of
 They are always little-endian, and resampled if need be.
 .TP
 .BR \-R ", " \-\-rate " " \fIHZ\fR
-Samples per second, from 4000 to 768000. The default is 8000.
+Samples per second, from 4000 to 768000; with I/Q, from 8000 to 100000000. The default is 8000.
 .TP
 .BR \-F ", " \-\-format " " \fIFMT\fR
 .B s16
-for signed 16-bit, the default, or
+for signed 16-bit, the default,
 .B f32
-for 32-bit floating point.
+for 32-bit floating point,
+.B u8
+for unsigned 8-bit (as
+.B rtl_sdr
+writes) or
+.B s8
+for signed 8-bit.
 .TP
 .BR \-n ", " \-\-channels " " \fIN\fR
-The number of interleaved channels. The default is 1.
+The number of interleaved channels. The default is 1; I/Q is always 2.
 .SH OUTPUT OPTIONS
 .TP
 .BR \-T ", " \-\-view
@@ -135,13 +181,13 @@ Standard output carries one line for each finished piece of text:
 .fi
 .RE
 .PP
-The fields are the time the text started, the pitch in Hz, and the text. The time is UTC for a sound device
+The fields are the time the text started, the pitch in Hz (with I/Q, the frequency in kHz), and the text. The time is UTC for a sound device
 and the time from the start for a file or a stream. Words have one space between them, and prosigns are written
 as
 .BR <SK> .
 .PP
-A line is printed once its text is final: when the signal has been quiet for 4 seconds, or when 60 characters
-can no longer be revised by the decoder. Without the full-screen view, a sound device on a terminal shows signals still
+A line is printed once its text is final: when no new text has come for 1.5 seconds, as at the end of each over, or
+when 60 characters can no longer be revised by the decoder. Without the full-screen view, a sound device on a terminal shows signals still
 being heard and the input level below the finished lines. They are never written to a pipe or a file.
 .PP
 With
@@ -156,6 +202,8 @@ each line is an object:
 .PP
 .B time
 is seconds from the start of the audio.
+.B frequency
+is the pitch in Hz, or with I/Q the frequency in Hz.
 .B utc
 is there only for a sound device. Lines with the same
 .B channel
@@ -201,6 +249,9 @@ vail-cli | grep --line-buffered K1ABC
 vail-cli --json | jq -r .text
 vail-cli recording.wav > text.log
 arecord -t raw -f S16_LE -r 48000 | vail-cli -R 48000 -
+vail-cli "01-Jan-2027 120000.000 14.040MHz.wav"
+vail-cli -b 14000-14060 --json band.wav > spots.jsonl
+rtl_sdr -f 14040000 -s 250000 - | vail-cli -q -f 14040k -R 250000 -F u8 -b 14000-14070 -
 .fi
 .SH SEE ALSO
 https://github.com/TheRealKamisama/vail-decoder
