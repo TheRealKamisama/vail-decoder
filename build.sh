@@ -11,5 +11,6 @@ mkdir -p "$OUT"
 SRC="src/fe.c src/iq.c src/filt.c src/sigext.c src/seg.c src/sta.c src/spd.c src/cvd.c src/chr.c src/wrd.c src/msg.c src/sig.c src/bcm.c src/api.c"
 $CC $CFLAGS -o "$OUT/vail_decode" tools/vail_decode.c $SRC -lm
 $CC $CFLAGS -o "$OUT/cwgen" tools/cwgen.c -lm
+$CC $CFLAGS -o "$OUT/bench" tools/bench.c $SRC -lm
 $CC $CFLAGS -Isrc -o "$OUT/test_conformance" tests/test_conformance.c $SRC -lm
-echo "built: $OUT/vail_decode $OUT/cwgen $OUT/test_conformance"
+echo "built: $OUT/vail_decode $OUT/cwgen $OUT/bench $OUT/test_conformance"
