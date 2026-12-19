@@ -64,6 +64,7 @@ typedef struct {
 void runext_init(RunExt *r, int n, int isMax);
 void runext_free(RunExt *r);
 float runext_push(RunExt *r, float v);
+float filt_select(float *v, int n, int k);
 void boxavg_init(BoxAvg *b, int n, int k);
 void boxavg_free(BoxAvg *b);
 float boxavg_push(BoxAvg *b, float v);
@@ -540,6 +541,8 @@ typedef struct {
     int32_t confNext;                /* the next step whose code is to be scored */
     int confDelay, confTol;          /* CVD_CONF_DELAY and CVD_CONF_TOL in frames, at STA's speed */
     uint8_t confEpoch;               /* number of the current confidence query (node memo) */
+    int32_t bestH;                   /* best_history() of the states as cvd_update left them, if bestValid */
+    int bestValid;
 } Cvd;
 
 void cvd_init(Cvd *v);

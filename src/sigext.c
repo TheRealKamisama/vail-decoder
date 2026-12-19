@@ -200,12 +200,6 @@ void env_apply(Env *e, float a2, float a3)                 /* 04 §4.4 */
 
 /* ------------------------------------------------------------------ likelihood ENV */
 
-static int cmp_float(const void *a, const void *b)
-{
-    float x = *(const float *)a, y = *(const float *)b;
-    return (x > y) - (x < y);
-}
-
 /* Noise references of one frame around channel bin c, from the bins at offsets LIK_NB_FIRST..LIK_NB_LAST:
  * the mean power on each side (a side with fewer than 5 bins in the spectrum copies the other), and the
  * frame's broadband level, the median of all those bins scaled to a mean, which a click or a static
@@ -219,8 +213,7 @@ void spm_noise_sides(const float *sp, int c, float *left, float *right, float *b
         if (c - k >= 0) { l += sp[c - k]; nl++; v[n++] = sp[c - k]; }
         if (c + k < N_BINS) { r += sp[c + k]; nr++; v[n++] = sp[c + k]; }
     }
-    qsort(v, (size_t)n, sizeof(float), cmp_float);
-    *broad = n ? v[n / 2] * 1.4427f : 0.0f;                      /* median of exponential = ln 2 x mean */
+    *broad = n ? filt_select(v, n, n / 2) * 1.4427f : 0.0f;      /* median of exponential = ln 2 x mean */
     *left = nl >= 5 ? (float)(l / nl) : -1.0f;
     *right = nr >= 5 ? (float)(r / nr) : -1.0f;
     if (*left < 0.0f) *left = *right;

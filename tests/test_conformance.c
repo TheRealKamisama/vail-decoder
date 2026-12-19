@@ -63,6 +63,27 @@ static void test_primitives(void)
         }
         runext_free(&mn); runext_free(&mx); boxavg_free(&ba);
     }
+    {                                         /* filt_select: what a sort gives, with ties and any order */
+        unsigned seed = 12345;
+        int bad = 0;
+        for (n = 1; n <= 45; n++)
+            for (i = 0; i < 40; i++) {
+                float v[45], sorted[45], w[45];
+                int a, b;
+                for (k = 0; k < n; k++) {
+                    seed = seed * 1103515245u + 12345u;
+                    v[k] = (float)((seed >> 16) % (unsigned)(i % 4 == 0 ? 3 : 1000)) * 0.25f;
+                }
+                memcpy(sorted, v, sizeof sorted);
+                for (a = 1; a < n; a++)
+                    for (b = a; b > 0 && sorted[b - 1] > sorted[b]; b--) { float t = sorted[b]; sorted[b] = sorted[b - 1]; sorted[b - 1] = t; }
+                for (k = 0; k < n; k++) {
+                    memcpy(w, v, sizeof w);
+                    if (filt_select(w, n, k) != sorted[k]) bad++;
+                }
+            }
+        CHECK(bad == 0, "filt_select differs from a sort %d times", bad);
+    }
 }
 
 static void test_spm(void)

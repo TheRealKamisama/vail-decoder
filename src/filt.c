@@ -5,6 +5,25 @@
 #include <string.h>
 #include "vail_internal.h"
 
+/* The k-th smallest of v[0..n-1] (k from 0), the value v[k] would hold if v were sorted ascending, with v reordered:
+ * Hoare's selection, which gives exactly what a sort would, in linear time on average. */
+float filt_select(float *v, int n, int k)
+{
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {
+        float x = v[k], t;
+        int i = lo, j = hi;
+        do {
+            while (v[i] < x) i++;
+            while (x < v[j]) j--;
+            if (i <= j) { t = v[i]; v[i] = v[j]; v[j] = t; i++; j--; }
+        } while (i <= j);
+        if (j < k) lo = i;
+        if (k < i) hi = j;
+    }
+    return v[k];
+}
+
 void runext_init(RunExt *r, int n, int isMax)
 {
     r->window = n;

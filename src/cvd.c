@@ -28,6 +28,7 @@ static TrieNode g_trie[CVD_MAX_NODES];
 static int g_nTrie = 0;
 static int8_t g_lmSym[CHR_TABLE_LEN];        /* bigram symbol of each table entry, -1 for prosigns */
 static float g_lmBase[CHR_TABLE_LEN];        /* log of its symbol's share of the table weight */
+static double g_exp16[256];                  /* exp(k / 16) for a trigram entry k, at k + 128 */
 
 static double trie_mass(int n, const double *w)
 {
@@ -90,7 +91,10 @@ static void build_trie(void)
 
 void cvd_init_tables(void)
 {
-    if (!g_nTrie) build_trie();
+    int k;
+    if (g_nTrie) return;
+    for (k = -128; k < 128; k++) g_exp16[k + 128] = exp(k / 16.0);
+    build_trie();
 }
 
 /* ---- duration hazards from STA's class scores */
@@ -226,6 +230,7 @@ void cvd_reset(Cvd *v, int step)
     }
     for (d = 0; d <= CVD_CGAP_MAX; d++) { v->cgap[d] = NEG; v->cgapH[d] = -1; }
     v->cgap[CVD_CGAP_MAX] = 0.0f;
+    v->bestValid = 0;
     pool_clear(v);
     v->step = step;
     v->committedStep = step - 1;
@@ -244,7 +249,7 @@ void cvd_init(Cvd *v)
 
 static double tri(int a, int b, int c)
 {
-    return exp(LM_TRIGRAM[a * (LM_NSYM + 1) + b][c] / 16.0);
+    return g_exp16[LM_TRIGRAM[a * (LM_NSYM + 1) + b][c] + 128];
 }
 
 /* symbol of the code before history node h (a gap node) and the probability that the gap was a word
@@ -293,7 +298,7 @@ void cvd_update(Cvd *v, const SegObs *o)
 {
     const float x = o->keyLogOdds, r = o->riseLogOdds, f = o->fallLogOdds, lm = CVD_LM_WEIGHT;
     float endMark[CVD_MAX_NODES], endGap[CVD_MAX_NODES], bestChar = NEG, endC = NEG, a, b, top;
-    int32_t endMarkH[CVD_MAX_NODES], endGapH[CVD_MAX_NODES], bestCharH = -1, endCH = -1;
+    int32_t endMarkH[CVD_MAX_NODES], endGapH[CVD_MAX_NODES], bestCharH = -1, endCH = -1, topH;
     int n, d, bestCharNode = -1;
 
     if (v->freeCount < 8) pool_gc(v);
@@ -367,13 +372,16 @@ void cvd_update(Cvd *v, const SegObs *o)
         v->confRing[CONF_SLOT(v->step)] = (int16_t)(v->cgapH[1] != bestCharH ? v->cgapH[1] : -1);
     }
 
-    /* 4. renormalise */
+    /* 4. renormalise; the best state, the first in best_history's order to have the top score, is kept for it */
     top = v->cgap[1];
-    for (d = 2; d <= CVD_CGAP_MAX; d++) if (v->cgap[d] > top) top = v->cgap[d];
+    topH = v->cgapH[1];
+    for (d = 2; d <= CVD_CGAP_MAX; d++) if (v->cgap[d] > top) { top = v->cgap[d]; topH = v->cgapH[d]; }
     for (n = 1; n < g_nTrie; n++) {
-        for (d = 1; d <= CVD_MARK_MAX; d++) if (v->mark[n][d] > top) top = v->mark[n][d];
-        for (d = 1; d <= CVD_GAP_MAX; d++) if (v->gap[n][d] > top) top = v->gap[n][d];
+        for (d = 1; d <= CVD_MARK_MAX; d++) if (v->mark[n][d] > top) { top = v->mark[n][d]; topH = v->markH[n][d]; }
+        for (d = 1; d <= CVD_GAP_MAX; d++) if (v->gap[n][d] > top) { top = v->gap[n][d]; topH = v->gapH[n][d]; }
     }
+    v->bestH = top > NEG / 2 ? topH : -1;     /* every state at or below NEG / 2 becomes NEG, and none is best */
+    v->bestValid = 1;
     for (n = 1; n < g_nTrie; n++) {
         for (d = 1; d <= CVD_MARK_MAX; d++) v->mark[n][d] = v->mark[n][d] > NEG / 2 ? v->mark[n][d] - top : NEG;
         for (d = 1; d <= CVD_GAP_MAX; d++) v->gap[n][d] = v->gap[n][d] > NEG / 2 ? v->gap[n][d] - top : NEG;
@@ -383,12 +391,13 @@ void cvd_update(Cvd *v, const SegObs *o)
     if (CVD_TUNE_CONF) conf_frame(v);
 }
 
-/* history of the best state now */
+/* history of the best state now: the first state with the top score, in this order */
 static int32_t best_history(const Cvd *v)
 {
     float top = NEG;
     int32_t h = -1;
     int n, d;
+    if (v->bestValid) return v->bestH;
     for (d = 1; d <= CVD_CGAP_MAX; d++) if (v->cgap[d] > top) { top = v->cgap[d]; h = v->cgapH[d]; }
     for (n = 1; n < g_nTrie; n++) {
         for (d = 1; d <= CVD_MARK_MAX; d++) if (v->mark[n][d] > top) { top = v->mark[n][d]; h = v->markH[n][d]; }

@@ -167,19 +167,12 @@ static void select_current(Bcm *b)                         /* 03 §4.10 */
     else if (bestQ > BCM_SWITCH_HYST * b->currentChannel->pipeline->quality) bcm_set_current(b, best);
 }
 
-static int cmpf(const void *x, const void *y)
-{
-    float a = *(const float *)x, c = *(const float *)y;
-    return (a > c) - (a < c);
-}
-
 static float median_mid_slice(const float *in)             /* 03 §4.5 */
 {
     float slice[BCM_NOISE_SLICE];
     int k0 = (N_BINS - BCM_NOISE_SLICE) / 2;
     memcpy(slice, in + k0, sizeof slice);
-    qsort(slice, BCM_NOISE_SLICE, sizeof(float), cmpf);
-    return slice[BCM_NOISE_SLICE / 2];
+    return filt_select(slice, BCM_NOISE_SLICE, BCM_NOISE_SLICE / 2);
 }
 
 static void state_machine(Channel *ch)                     /* 03 §4.9 */
