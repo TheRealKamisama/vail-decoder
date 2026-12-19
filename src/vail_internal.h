@@ -660,6 +660,7 @@ typedef struct {
 extern FILE *vail_trace;   /* per-frame SIG trace of every channel when non-NULL (debug aid) */
 extern FILE *vail_elems;   /* every classified element of every channel when non-NULL (debug aid):
                             * "id absStartFrame signedDuration kind pitchBin" */
+void sig_init_tables(void);
 void sig_init(Sig *s, int bin);
 void sig_free(Sig *s);
 /* Processes one frame; merges any new text into msg. */

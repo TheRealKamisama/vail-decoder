@@ -35,6 +35,7 @@ static void init_tables(void)
     spd_init_tables();
     cvd_init_tables();
     wrd_init_tables();
+    sig_init_tables();
 }
 
 vail_api *API_New(void)

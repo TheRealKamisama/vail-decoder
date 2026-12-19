@@ -12,18 +12,40 @@
 FILE *vail_trace = NULL;
 FILE *vail_elems = NULL;
 
+/* SEG, SPD and CVD as a new channel starts them, from STA's prior: the same for every channel, so made once and
+ * copied. Shared by every instance: built by API_New, only read after (vail.h on threads). */
+static Seg seg0;
+static Spd spd0;
+static Cvd cvd0;
+static int sigReady;
+
+void sig_init_tables(void)
+{
+    Sta sta;
+    if (sigReady) return;
+    sta_init(&sta);
+    seg_init(&seg0, &sta);
+    seg0.statsRef = NULL;
+    spd_init(&spd0);
+    spd_set_current(&spd0, seg0.durState, &sta);
+    cvd_init(&cvd0);
+    cvd_set_model(&cvd0, &sta);
+    sta_free(&sta);
+    sigReady = 1;
+}
+
 void sig_init(Sig *s, int bin)
 {
+    sig_init_tables();
     memset(s, 0, sizeof *s);
     spm_init(&s->spm, bin);
     env_init(&s->env);
     sta_init(&s->sta);
-    seg_init(&s->seg, &s->sta);
-    spd_init(&s->spd);
-    spd_set_current(&s->spd, s->seg.durState, &s->sta);
+    memcpy(&s->seg, &seg0, sizeof seg0);                     /* seg_init(&s->seg, &s->sta) */
+    s->seg.statsRef = &s->sta;
+    memcpy(&s->spd, &spd0, sizeof spd0);                     /* spd_init, then spd_set_current from SEG's tables */
     s->cvd = malloc(sizeof(Cvd));
-    cvd_init(s->cvd);
-    cvd_set_model(s->cvd, &s->sta);
+    memcpy(s->cvd, &cvd0, sizeof cvd0);                      /* cvd_init, then cvd_set_model */
     s->replayObs = malloc(SIG_REPLAY_MAX * sizeof(SegObs));
     s->replayBit = malloc(SIG_REPLAY_MAX);
     s->replayDrop = malloc(SIG_REPLAY_MAX);
