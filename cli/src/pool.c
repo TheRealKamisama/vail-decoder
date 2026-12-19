@@ -146,25 +146,32 @@ void pool_free(pool *p)
     free(p);
 }
 
-void pool_run(pool *p, int items, pool_fn *fn, void *ctx)
+void pool_start(pool *p, int items, pool_fn *fn, void *ctx)
 {
     p->fn = fn;
     p->ctx = ctx;
     p->items = items;
     p->next = 0;
-    if (p->started == 0 || items <= 1) {
-        work(p);
-        return;
-    }
+    if (p->started == 0 || items <= 1) return;               /* pool_finish runs it */
     LOCK(&p->lock);
     p->busy = p->started;
     p->job++;
     COND_BROADCAST(&p->go);
     UNLOCK(&p->lock);
+}
+
+void pool_finish(pool *p)
+{
     work(p);
     LOCK(&p->lock);
     while (p->busy > 0) COND_WAIT(&p->done, &p->lock);
     UNLOCK(&p->lock);
+}
+
+void pool_run(pool *p, int items, pool_fn *fn, void *ctx)
+{
+    pool_start(p, items, fn, ctx);
+    pool_finish(p);
 }
 
 int pool_threads(const pool *p) { return p->threads; }

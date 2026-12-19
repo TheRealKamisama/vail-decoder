@@ -15,6 +15,12 @@ void  pool_free(pool *p);
 /* Calls fn(ctx, i) once for each i in [0, items), on whichever thread is free, and returns when all have returned. */
 void  pool_run(pool *p, int items, pool_fn *fn, void *ctx);
 
+/* The same in two halves, so that the caller can do other work meanwhile: pool_start hands the job to the workers and
+ * returns at once, and pool_finish takes part in what is left of it and returns when all have returned. Without workers
+ * the whole job runs in pool_finish. One job at a time: each pool_start is followed by a pool_finish. */
+void  pool_start(pool *p, int items, pool_fn *fn, void *ctx);
+void  pool_finish(pool *p);
+
 int   pool_threads(const pool *p);
 int   pool_cpus(void);                       /* processors this program may use, at least 1 */
 

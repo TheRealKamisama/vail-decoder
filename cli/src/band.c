@@ -31,6 +31,8 @@
 #define HISTORY_BLOCK  8
 #define HISTORY_BLOCKS (HISTORY_FRAMES / HISTORY_BLOCK)
 #define CHECK_FRAMES   32                   /* how often a channel not yet judged is looked at */
+#define HOLD_DECAY     0.999f               /* per frame, of each bin's peak hold: the history's peak is at most
+                                               the hold / HOLD_DECAY^(HISTORY_FRAMES - 1), 1.67 times it */
 #define CHECKS_TO_PASS 2
 
 /* The engine re-decodes only the last 26 characters of a channel, so anything older is final. */
@@ -101,6 +103,11 @@ struct band {
     float *history;                         /* [HISTORY_BLOCKS][nBins][HISTORY_BLOCK] powers */
     float *batch;                           /* spectra waiting for the engines, batchCap of them */
     int batchCap, batchFill;
+    float *hold;                            /* each bin's peak, held with HOLD_DECAY: a bound on its peak in history */
+    float holdBound;                        /* HOLD_DECAY^-(HISTORY_FRAMES - 1), and a margin for rounding */
+    float *jobBatch;                        /* with I/Q, the batch the engines are decoding while the next one is made */
+    int jobFill, jobCheck, jobRunning;
+    long jobFirst;
     float *dithered;                        /* I/Q input with the dither added */
     int ditherCap;
     pool *pool;
@@ -197,7 +204,10 @@ band *band_new(const band_setup *s, band_line_fn *onLine, void *ctx)
     }
     b->history = calloc((size_t)HISTORY_FRAMES * (size_t)b->nBins, sizeof(float));
     b->batch = calloc((size_t)b->batchCap * (size_t)b->nBins, sizeof(float));
-    if (!b->history || !b->batch) abort();
+    b->jobBatch = calloc((size_t)b->batchCap * (size_t)b->nBins, sizeof(float));
+    b->hold = calloc((size_t)b->nBins, sizeof(float));
+    b->holdBound = (float)(pow(HOLD_DECAY, -(HISTORY_FRAMES - 1)) * 1.001);
+    if (!b->history || !b->batch || !b->jobBatch || !b->hold) abort();
     b->pool = pool_new(s->threads);
     if (!b->pool) abort();
     return b;
@@ -433,6 +443,18 @@ static float levels(const band *b, int bin, float *out)
     return peak;
 }
 
+/* At least the peak levels() would find at this bin: the peak hold of its three bins over the hold's decay since the
+ * oldest frame in history. */
+static float peak_bound(const band *b, int bin)
+{
+    float m;
+    if (bin < 1) bin = 1;
+    if (bin > b->nBins - 2) bin = b->nBins - 2;
+    m = b->hold[bin - 1] > b->hold[bin] ? b->hold[bin - 1] : b->hold[bin];
+    if (b->hold[bin + 1] > m) m = b->hold[bin + 1];
+    return m * b->holdBound;
+}
+
 /* The kth smallest of v[0..n-1], which it reorders (Hoare's selection). */
 static float select_kth(float *v, int n, int k)
 {
@@ -511,6 +533,7 @@ static int judge(band *b, const track *t)
         if (b->channels[c].id == t->id && b->channels[c].engine == t->engine) continue;
         o = find_track(b, b->channels[c].engine, b->channels[c].id);
         if (o && o->hidden) continue;
+        if (peak_bound(b, b->channels[c].bin) < peak) continue;   /* weaker for certain, without its levels */
         other = channel_levels(b, c, &otherPeak, &otherOn);
         if (otherPeak < peak) continue;
         if (otherPeak == peak) {                         /* the same power: the older of the two stays */
@@ -593,26 +616,47 @@ static void feed_engine(void *ctx, int e)
     vail_api *api = b->eng[e].api;
     int f;
     if (!api) return;
-    for (f = 0; f < b->batchFill; f++) API_Feed(api, b->batch + (size_t)f * (size_t)b->nBins + (size_t)b->eng[e].start);
+    for (f = 0; f < b->jobFill; f++) API_Feed(api, b->jobBatch + (size_t)f * (size_t)b->nBins + (size_t)b->eng[e].start);
 }
 
-/* Hands the spectra waiting in the batch to the engines, keeps them for judging, and takes what became of the text. */
+/* Waits for the engines to finish the batch they have, and takes what became of the text. */
+static void finish_batch(band *b)
+{
+    if (!b->jobRunning) return;
+    pool_finish(b->pool);
+    b->jobRunning = 0;
+    b->frame += b->jobFill;
+    poll_channels(b, b->jobFirst, b->jobFill);
+    settle(b, b->jobCheck);
+}
+
+/* Hands the spectra waiting in the batch to the engines and keeps them for judging. With I/Q the engines decode them
+ * while the next batch is made, and the text is taken when that one is handed over; with audio, at once. */
 static void run_batch(band *b)
 {
-    long first = b->frame + 1;
-    int f, k, check;
+    long first;
+    int f, k;
+    float *t;
+    finish_batch(b);
     if (!b->batchFill) return;
+    first = b->frame + 1;
     for (f = 0; f < b->batchFill; f++) {
         const float *p = b->batch + (size_t)f * (size_t)b->nBins;
         float *h = history_frame(b, first + f, 0);
-        for (k = 0; k < b->nBins; k++) h[(size_t)k * HISTORY_BLOCK] = p[k];
+        for (k = 0; k < b->nBins; k++) {
+            float held = b->hold[k] * HOLD_DECAY;
+            h[(size_t)k * HISTORY_BLOCK] = p[k];
+            b->hold[k] = p[k] > held ? p[k] : held;
+        }
     }
-    pool_run(b->pool, b->nEngines, feed_engine, b);
-    check = (first + b->batchFill - 1) / CHECK_FRAMES != (first - 1) / CHECK_FRAMES;
-    b->frame += b->batchFill;
-    poll_channels(b, first, b->batchFill);
+    t = b->jobBatch; b->jobBatch = b->batch; b->batch = t;
+    b->jobFill = b->batchFill;
+    b->jobFirst = first;
+    b->jobCheck = (first + b->batchFill - 1) / CHECK_FRAMES != (first - 1) / CHECK_FRAMES;
     b->batchFill = 0;
-    settle(b, check);
+    pool_start(b->pool, b->nEngines, feed_engine, b);
+    b->jobRunning = 1;
+    if (!b->iq) finish_batch(b);
 }
 
 void band_feed(band *b, const int16_t *samples)
@@ -662,6 +706,7 @@ void band_finish(band *b)
         else band_feed(b, silence);
     }
     run_batch(b);
+    finish_batch(b);
     for (i = 0; i < b->nTracks; i++) print_all(b, b->tracks[i]);
 }
 
@@ -695,7 +740,7 @@ int band_signals(const band *b, band_signal *out, int max, int unprintedOnly)
 }
 
 long band_hidden_lines(const band *b) { return b->hiddenLines; }
-long band_frame(const band *b) { return b->frame + b->batchFill; }
+long band_frame(const band *b) { return b->frame + (b->jobRunning ? b->jobFill : 0) + b->batchFill; }
 int  band_engines(const band *b) { return b->nEngines; }
 
 const char *band_freq_text(const band *b, double hz, char out[BAND_FREQ_TEXT])
@@ -728,6 +773,7 @@ void band_free(band *b)
 {
     int e, i;
     if (!b) return;
+    if (b->jobRunning) pool_finish(b->pool);                 /* the engines are freed below */
     for (i = 0; i < b->nTracks; i++) free(b->tracks[i]);
     free(b->tracks);
     free(b->channels);
@@ -737,6 +783,8 @@ void band_free(band *b)
     free(b->levelFrame);
     free(b->history);
     free(b->batch);
+    free(b->jobBatch);
+    free(b->hold);
     free(b->dithered);
     for (e = 0; e < b->nEngines; e++) API_Free(b->eng[e].api);
     free(b->eng);
