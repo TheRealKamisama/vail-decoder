@@ -45,19 +45,20 @@ the wrong copy, and that counts as a duplicate.
 
 ## Results
 
-vail-cli as it is now, with 4 threads (stations recalled, character error rate, false characters a
-minute), and the first version of the I/Q skimmer for comparison:
+vail-cli as it is now, with 4 threads and the joint decoder ([joint-decoder.md](joint-decoder.md)): stations recalled, character error
+rate, false characters a minute. Beside it, the same with the engine's older decoder, which vail-cli used before:
 
-| Scenario | Stations | Recall | CER | False / min | First version: recall | CER |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| band | 40 | 80 % | 22.1 % | 0.0 | 50 % | 51.8 % |
-| clean | 20 | 100 % | 5.8 % | 0.0 | 70 % | 32.2 % |
-| crowded | 70 | 59 % | 32.6 % | 0.0 | 39 % | 45.9 % |
-| fading | 40 | 78 % | 29.8 % | 0.5 | 55 % | 43.3 % |
-| timing | 40 | 95 % | 7.1 % | 0.0 | 78 % | 25.2 % |
-| weak | 30 | 77 % | 21.1 % | 0.0 | 70 % | 25.7 % |
-| all | 240 | 77 % | 22.2 % | 0.1 | 56 % | 39.2 % |
+| Scenario | Stations | Recall | CER | False / min | Older decoder: recall | CER | False / min |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| band | 40 | **88 %** | **13.4 %** | 0.0 | 80 % | 22.1 % | 0.0 |
+| clean | 20 | 100 % | **0.8 %** | 0.5 | 100 % | 5.8 % | 0.0 |
+| crowded | 70 | **81 %** | **16.3 %** | 0.0 | 59 % | 32.6 % | 0.0 |
+| fading | 40 | **85 %** | **14.8 %** | 0.0 | 78 % | 29.8 % | 0.5 |
+| timing | 40 | **98 %** | **3.2 %** | 0.0 | 95 % | 7.1 % | 0.0 |
+| weak | 30 | **100 %** | **5.9 %** | 0.0 | 77 % | 21.1 % | 0.0 |
+| all | 240 | **90 %** | **10.6 %** | 0.1 | 77 % | 22.2 % | 0.1 |
+
+The first version of the I/Q skimmer had 56 % and 39.2 %.
 
 What is left, by cause: stations within a few Hz of each other that send at once (the crowded band's pile-up: no
-frequency-domain decoder separates them); weak stations, which the engine decodes as it does in audio (`tools/weak.py`); fading;
-and the first characters of a transmission, while a new channel learns the sender's timing.
+frequency-domain decoder separates them), and fading that takes a weak station below the noise for seconds at a time.

@@ -65,6 +65,9 @@ void  band_feed(band *b, const int16_t *samples);
  * few frames at a time, so text can come up to 85 ms later than with audio. */
 void  band_feed_iq(band *b, const float *iq);
 
+/* How much of the work they may do as a rule the engines do from now on, 1 to 0: less loses the weakest signals first. */
+void  band_effort(band *b, double share);
+
 /* Feeds enough silence to finish what is in flight, then calls onLine for everything left. */
 void  band_finish(band *b);
 

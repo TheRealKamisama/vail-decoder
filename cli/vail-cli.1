@@ -65,7 +65,8 @@ is taken as I/Q without
 .BR \-\-iq .
 Any sample rate of 8000 Hz or more will do; the work grows with the width decoded, which
 .B \-\-band
-narrows.
+narrows, and with how much there is to hear. When decoding falls behind a sound device, the engines are given less to do until it
+keeps up again, which costs the weakest signals first.
 .TP
 .BR \-q ", " \-\-iq
 The input is I/Q: a recording, raw samples on standard input, or a two-channel sound device such as an SDR that appears
@@ -187,7 +188,8 @@ as
 .BR <SK> .
 .PP
 A line is printed once its text is final: when no new text has come for 1.5 seconds, as at the end of each over, or
-when 60 characters can no longer be revised by the decoder. Without the full-screen view, a sound device on a terminal shows signals still
+when 60 characters can no longer be revised by the decoder. For a line of fewer than 8 characters it takes 4 seconds, and for a
+sender slower than about 24 WPM the time of 30 dots. Without the full-screen view, a sound device on a terminal shows signals still
 being heard and the input level below the finished lines. They are never written to a pipe or a file.
 .PP
 With
@@ -218,14 +220,15 @@ are those of 1 or more; see
 lists the words of the text that the decoder takes for callsigns, each once, in the order they came.
 .SH TEXT THAT IS NOT MORSE
 The decoder reads anything that keys on and off as Morse, so speech, music and data modes such as RTTY come out as
-letters. The engine also scores each signal's keying, by how much better Morse timing explains it than the best
-explanation that is not Morse. A line is printed only if its keying scores at least 1, either as the line is finished or on
-average while its text came in, and the full-screen view lists a signal only while its text scores that well, which takes
-a second or two of Morse. A note on standard error says how many lines were left out. The score judges timing, so:
+letters. The engine also scores each signal: by how much better Morse timing explains its keying than lengths at random would,
+by how sure it is of the letters and how likely they are to follow one another, and against it by the marks of data modes.
+A line is printed only if it scores at least 1, either as the line is finished or on average while its text came in, and the
+full-screen view lists a signal only while its text scores that well. A note on standard error says how many lines were left
+out. So:
 .IP \(bu 2
-A message of only a second or two can be over before it scores 1, most often when it is weak.
+A short message close to the noise can be left out although it was read.
 .IP \(bu 2
-Keying far from the standard timing, such as a fast contest station that clips its spacing, can score low and be left out.
+Keying far from the standard timing, random letters most of all, can score low and be left out.
 .PP
 .B \-\-all
 shows everything.

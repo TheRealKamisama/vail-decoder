@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "vail_internal.h"
+#include "jbm.h"
 
 #define API_PITCH_ORIGIN_HZ   200
 #define API_PITCH_BIN_HZ      7.8125
@@ -18,6 +19,9 @@
 
 struct vail_api {
     Bcm bcm;
+    Jbm *joint;                    /* the joint decoder's band manager, once there has been an API_FeedBins */
+    double firstHz, binHz;         /* API_BinGrid; binHz 0: the front end's */
+    int effort;                    /* API_Effort */
     vail_char *list; int listCount, listCap;
     int deleteCount, pending, mode;
     int lastCurrentId;
@@ -36,6 +40,7 @@ static void init_tables(void)
     cvd_init_tables();
     wrd_init_tables();
     sig_init_tables();
+    jbm_init_tables();
 }
 
 vail_api *API_New(void)
@@ -52,6 +57,7 @@ void API_Free(vail_api *h)
 {
     if (!h) return;
     bcm_free(&h->bcm);
+    jbm_free(h->joint);
     free(h->list);
     free(h);
 }
@@ -83,14 +89,11 @@ static void append_emitted(vail_api *h, const Char *recs, int n)     /* 08 §4.3
     h->pending += h->listCount - base;
 }
 
-int API_Feed(vail_api *h, float *s)                        /* 09 §2.3 */
+/* what the frame changed, for the host */
+static int collect(vail_api *h)
 {
     Channel *cur;
     int i;
-    for (i = 0; i < N_BINS; i++)
-        if (!isfinite(s[i])) s[i] = 0.0f;
-    bcm_on_frame(&h->bcm, s);
-
     h->deleteCount = 0;                                    /* FrameReset (08 §4.6) */
     h->listCount = 0;
     cur = h->bcm.currentChannel;
@@ -135,23 +138,83 @@ int API_Feed(vail_api *h, float *s)                        /* 09 §2.3 */
     return API_State(h);
 }
 
+int API_Feed(vail_api *h, float *s)                        /* 09 §2.3 */
+{
+    int i;
+    if (h->joint) return API_State(h);
+    for (i = 0; i < N_BINS; i++)
+        if (!isfinite(s[i])) s[i] = 0.0f;
+    bcm_on_frame(&h->bcm, s);
+    return collect(h);
+}
+
+int API_FeedBins(vail_api *h, const float *bins, float outside)
+{
+    float x[2 * N_BINS];
+    int i;
+    if (!h->joint && h->bcm.frameCount > 0) {                  /* it has been fed with powers */
+        for (i = 0; i < N_BINS; i++) x[i] = bins[2 * i] * bins[2 * i] + bins[2 * i + 1] * bins[2 * i + 1];
+        return API_Feed(h, x);
+    }
+    if (!h->joint) {
+        h->joint = jbm_new(&h->bcm);
+        if (h->binHz > 0.0) jbm_set_grid(h->joint, h->firstHz, h->binHz);
+        jbm_effort(h->joint, h->effort);
+    }
+    for (i = 0; i < 2 * N_BINS; i++) x[i] = isfinite(bins[i]) ? bins[i] : 0.0f;
+    jbm_on_frame(h->joint, x, isfinite(outside) ? outside : 0.0f);
+    return collect(h);
+}
+
+void API_BinGrid(vail_api *h, double firstHz, double binHz)
+{
+    if (h->bcm.frameCount > 0 || !(binHz > 0.0)) return;
+    h->firstHz = firstHz;
+    h->binHz = binHz;
+}
+
+void API_Effort(vail_api *h, int hypotheses)
+{
+    h->effort = hypotheses;
+    if (h->joint) jbm_effort(h->joint, hypotheses);
+}
+
+void vail_share_effort(vail_api **h, int n, int hypotheses)
+{
+    Jbm **some = n > 0 ? malloc((size_t)n * sizeof *some) : NULL;
+    int i, k = 0;
+    if (!some) return;
+    for (i = 0; i < n; i++) if (h[i] && h[i]->joint) some[k++] = h[i]->joint;
+    jbm_share_effort(some, k, hypotheses);
+    free(some);
+}
+
+int API_Flush(vail_api *h, int silent)
+{
+    if (!h->joint) return API_State(h);
+    jbm_finish(h->joint, silent < 0 ? 0 : silent);
+    return collect(h);
+}
+
 static int channel_state(const Channel *c)
 {
-    int decoding = bcm_is_decoding(c);
+    int decoding = c->joint ? jbm_is_decoding(c) : bcm_is_decoding(c);
     if (c->pinnedFlag) return decoding ? API_STATE_LOCKED_DECODING : API_STATE_LOCKED_PAUSE;
     return decoding ? API_STATE_DECODING : API_STATE_PAUSE;
 }
 
 static int channel_snr(const Channel *c)
 {
-    double x = c->pipeline->env.envMeanSquare;
+    double x;
+    if (c->joint) return jbm_snr(c);
+    x = c->pipeline->env.envMeanSquare;
     if (x < 1.0) x = 1.0;
     return (int)nearbyint(10.0 * log10(x)) - 10;
 }
 
 static int channel_wpm(const Channel *c)
 {
-    return (int)nearbyint(sta_speed(&c->pipeline->sta));
+    return (int)nearbyint(c->joint ? jbm_wpm(c) : sta_speed(&c->pipeline->sta));
 }
 
 int API_State(const vail_api *h)                           /* 09 §2.4 */
@@ -160,11 +223,21 @@ int API_State(const vail_api *h)                           /* 09 §2.4 */
     return c ? channel_state(c) : API_STATE_NONE;
 }
 
+static int host_pitch(int bin) { return API_PITCH_ORIGIN_HZ + (int)nearbyint(bin * API_PITCH_BIN_HZ); }
+
+/* a joint channel goes on looking for its carrier when the sender has stopped, and finds it in the noise. It is where its last
+ * character was sent, until there is something new */
+static int pitch_of(const Channel *c)
+{
+    const Msg *m = c->msgA;
+    return host_pitch(c->joint && m->count > 0 && !jbm_sending(c) ? m->chars[m->count - 1].bin : c->bin);
+}
+
 int API_Pitch(const vail_api *h)
 {
     const Channel *c = h->bcm.currentChannel;
     if (!c) return API_NOT_AVAILABLE;
-    return API_PITCH_ORIGIN_HZ + (int)nearbyint(c->bin * API_PITCH_BIN_HZ);
+    return pitch_of(c);
 }
 
 void API_PitchLock(vail_api *h, int hz)                    /* 09 §2.6 */
@@ -181,7 +254,7 @@ void API_PitchLock(vail_api *h, int hz)                    /* 09 §2.6 */
             int d = abs(b->channels[i]->bin - bin);
             if (b->channels[i]->state != CH_STATE_DEAD && d < bestD) { bestD = d; best = b->channels[i]; }
         }
-        if (!best) best = bcm_new_channel(b, bin);
+        if (!best) best = h->joint ? jbm_new_channel(h->joint, bin) : bcm_new_channel(b, bin);
         bcm_set_current(b, best);
         best->pinnedFlag = 1;
     } else {
@@ -205,7 +278,10 @@ int API_ChannelCount(const vail_api *h)                    /* 09 §2.9 */
 {
     int i, n = 0;
     if (!h->bcm.currentChannel) return API_NOT_AVAILABLE;
-    for (i = 0; i < h->bcm.nChannels; i++) n += h->bcm.channels[i]->pipeline->signalPresent != 0;
+    for (i = 0; i < h->bcm.nChannels; i++) {
+        const Channel *c = h->bcm.channels[i];
+        n += c->joint ? jbm_sending(c) : c->pipeline->signalPresent != 0;
+    }
     return n;
 }
 
@@ -236,7 +312,7 @@ int vail_channel_text(const vail_api *h, int idx, char *buf, int cap, int *pitch
     if (idx < 0 || idx >= h->bcm.nChannels) return -1;
     c = h->bcm.channels[idx];
     if (id) *id = c->id;
-    if (pitchHz) *pitchHz = API_PITCH_ORIGIN_HZ + (int)nearbyint(c->bin * API_PITCH_BIN_HZ);
+    if (pitchHz) *pitchHz = pitch_of(c);
     return msg_render(c->msgA, buf, cap);
 }
 
@@ -271,6 +347,22 @@ int vail_channel_chars(const vail_api *h, int idx, vail_char *out, int cap)
     return n;
 }
 
+int vail_channel_places(const vail_api *h, int idx, vail_place *out, int cap)
+{
+    const Channel *c;
+    int i, k, n = 0;
+    if (idx < 0 || idx >= h->bcm.nChannels) return -1;
+    c = h->bcm.channels[idx];
+    for (i = 0; i < c->msgA->count && n < cap - 3; i++) {
+        const Char *a = &c->msgA->chars[i];
+        for (k = msg_rendered_len(a); k > 0; k--, n++) {
+            out[n].frame = c->joint ? jbm_frame(c, a->elementOrdinal) : -1;
+            out[n].pitchHz = c->joint ? host_pitch(a->bin) : -1;
+        }
+    }
+    return n;
+}
+
 long vail_channel_dropped(const vail_api *h, int idx)
 {
     if (idx < 0 || idx >= h->bcm.nChannels) return 0;
@@ -279,8 +371,10 @@ long vail_channel_dropped(const vail_api *h, int idx)
 
 int vail_channel_confidence(const vail_api *h, int idx, float *evidence)
 {
+    const Channel *c;
     if (idx < 0 || idx >= h->bcm.nChannels) return 0;
-    if (evidence) *evidence = SPD_TUNE_MORSE ? spd_morse_evidence(&h->bcm.channels[idx]->pipeline->spd) : 0.0f;
+    c = h->bcm.channels[idx];
+    if (evidence) *evidence = c->joint ? jbm_sure(c) : SPD_TUNE_MORSE ? spd_morse_evidence(&c->pipeline->spd) : 0.0f;
     return 1;
 }
 

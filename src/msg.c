@@ -44,6 +44,17 @@ void msg_merge_chars(Msg *m, const Char *batch, int n)     /* 08 §4.1 */
     }
 }
 
+void msg_cut(Msg *m, int32_t ordinal)                      /* takes back the characters from ordinal on */
+{
+    int n = 0;
+    while (n < m->count && m->chars[m->count - 1 - n].elementOrdinal >= ordinal) n++;
+    memcpy(m->replaced, m->chars + m->count - n, (size_t)n * sizeof(Char));
+    m->replacedCount = n;
+    m->veq = 0;
+    m->newTailCount = 0;
+    m->count -= n;
+}
+
 int msg_chars_since(const Msg *m, int32_t idIdx, Char *out)  /* 08 §4.5, default of 12-open-items D1 */
 {
     int i = m->count - 1, scanned = 0, start, n;

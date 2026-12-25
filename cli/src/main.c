@@ -34,6 +34,7 @@
 #define LEVEL_FRAMES  47                     /* the input level is measured over about half a second */
 #define SILENT_FRAMES 941                    /* 10 s of silence is worth telling someone without a screen */
 #define CLIP_REPEAT_FRAMES 5647              /* say so again after a minute of it */
+#define LEAST_EFFORT  0.06                   /* of the engines, when they fall behind live input: enough for the clear signals */
 
 static volatile sig_atomic_t g_stop = 0;
 
@@ -294,6 +295,15 @@ static int choose_display(session *s)
     return 1;
 }
 
+/* What a device hears waits in a buffer while the engines are busy. As it fills, they are given less to do, so that a slow
+ * machine loses the weakest signals and not seconds of everything. */
+static void keep_up(session *s)
+{
+    double waiting = s->iq ? iqin_waiting(s->iq) : audio_waiting(s->audio);
+    double share = 1.0 - (waiting - 0.2 * AUDIO_ROOM) / (0.6 * AUDIO_ROOM);
+    if (is_device(s)) band_effort(s->band, share > 1.0 ? 1.0 : share < LEAST_EFFORT ? LEAST_EFFORT : share);
+}
+
 static int decode(session *s, int *status)
 {
     const options *o = s->opt;
@@ -337,6 +347,7 @@ static int decode(session *s, int *status)
             fed++;
         }
 fed:
+        if (r == AUDIO_OK) keep_up(s);
         now = now_ms();
         if (s->view && now - lastKeys >= KEYS_MS) {
             lastKeys = now;

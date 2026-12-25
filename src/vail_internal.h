@@ -35,6 +35,8 @@ struct vail_fe {
     float window[FE_FFT_SIZE];
     float work[FE_FFT_SIZE];
     float out[FE_N_BINS];
+    float cpx[2 * FE_N_BINS];    /* the bins of out[] with their phase: re, im pairs whose power is out[] (vail_fe_bins) */
+    float outside;               /* the highest power in the VAIL_OUTSIDE_BINS bins on both sides of out[] (vail_fe_outside) */
 };
 
 /* Lookup tables shared by every instance are built once and only read after (vail.h on threads): API_New builds all of
@@ -430,7 +432,8 @@ enum { WT_GENERIC = 0, WT_DICT, WT_REPORT, WT_PROSIGN, WT_QRL, WT_CALL };
 
 typedef struct {
     uint8_t charCode;
-    uint8_t lowSnr;          /* beside charCode, so that confidence costs no padding */
+    uint8_t lowSnr;          /* beside charCode, so that confidence costs no padding, ... */
+    int16_t bin;             /* ... nor this: where a joint channel was when it was sent */
     int32_t wordType;
     int32_t elementOrdinal;
     float wordSpaceProb;
@@ -605,6 +608,7 @@ typedef struct {
 
 void msg_init(Msg *m);
 void msg_merge_chars(Msg *m, const Char *batch, int n);
+void msg_cut(Msg *m, int32_t ordinal);
 int msg_chars_since(const Msg *m, int32_t idIdx, Char *out);
 int msg_render(const Msg *m, char *buf, int cap);
 int msg_rendered_len(const Char *c);   /* 1 + materialised spaces */
@@ -708,9 +712,12 @@ void sig_process_frame(Sig *s, const float *spectrum, const float *peakRatio, fl
 
 enum { CH_STATE_NEW = 0, CH_STATE_DECODING, CH_STATE_PAUSED, CH_STATE_DEAD };
 
+typedef struct JbmChannel JbmChannel;
+
 typedef struct {
     int state, ageCounter, lastSignal, bin;
-    Sig *pipeline;
+    Sig *pipeline;           /* NULL if the channel is the joint decoder's */
+    JbmChannel *joint;       /* that channel's decoder (jbm.c), else NULL */
     Msg *msgA;
     int replayCounter;       /* frames still to catch up (see 12-open-items A11) */
     int nextFrame;           /* absolute frame number of the next spectrum this channel processes */
@@ -742,5 +749,9 @@ void bcm_on_frame(Bcm *b, const float *spectrum);
 void bcm_set_current(Bcm *b, Channel *ch);
 Channel *bcm_new_channel(Bcm *b, int bin);
 int bcm_is_decoding(const Channel *ch);
+void bcm_add_channel(Bcm *b, Channel *ch);           /* puts it in the table and gives it its id */
+void bcm_remove_channel(Bcm *b, int i);
+void bcm_channel_free(Channel *ch);
+void bcm_add_edit(Channel *ch);                      /* adds what MSG just changed to the frame's edit */
 
 #endif

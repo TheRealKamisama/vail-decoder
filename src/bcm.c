@@ -3,16 +3,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include "vail_internal.h"
+#include "jbm.h"
 
 void bcm_init(Bcm *b)
 {
     memset(b, 0, sizeof *b);
 }
 
-static void channel_free(Channel *ch)
+void bcm_channel_free(Channel *ch)
 {
-    sig_free(ch->pipeline);
-    free(ch->pipeline);
+    if (ch->joint) {
+        jbm_channel_free(ch);
+    } else {
+        sig_free(ch->pipeline);
+        free(ch->pipeline);
+    }
     free(ch->msgA);
     free(ch);
 }
@@ -20,7 +25,7 @@ static void channel_free(Channel *ch)
 void bcm_free(Bcm *b)
 {
     int i;
-    for (i = 0; i < b->nChannels; i++) channel_free(b->channels[i]);
+    for (i = 0; i < b->nChannels; i++) bcm_channel_free(b->channels[i]);
     free(b->channels);
     b->channels = NULL;
     b->nChannels = 0;
@@ -36,10 +41,29 @@ void bcm_set_current(Bcm *b, Channel *ch)                  /* 03 §4.10 SetCurre
     if (b->currentChannel == ch) return;
     if (b->currentChannel) {
         b->currentChannel->isCurrent = 0;
-        if (!BCM_TUNE_KEEP_ON_SWITCH) b->currentChannel->pipeline->flushRequest = 1;
+        if (!BCM_TUNE_KEEP_ON_SWITCH && b->currentChannel->pipeline) b->currentChannel->pipeline->flushRequest = 1;
     }
     b->currentChannel = ch;
     if (ch) ch->isCurrent = 1;
+}
+
+void bcm_add_channel(Bcm *b, Channel *ch)
+{
+    ch->id = ++b->lastChannelId;
+    if (b->nChannels == b->capChannels) {
+        b->capChannels = b->capChannels ? b->capChannels * 2 : 16;
+        b->channels = realloc(b->channels, (size_t)b->capChannels * sizeof(Channel *));
+    }
+    b->channels[b->nChannels++] = ch;
+}
+
+void bcm_remove_channel(Bcm *b, int i)
+{
+    Channel *ch = b->channels[i];
+    if (ch == b->currentChannel) bcm_set_current(b, NULL);
+    memmove(b->channels + i, b->channels + i + 1, (size_t)(b->nChannels - i - 1) * sizeof(Channel *));
+    b->nChannels--;
+    bcm_channel_free(ch);
 }
 
 Channel *bcm_new_channel(Bcm *b, int bin)                  /* 03 §4.6 new-channel initialisation */
@@ -51,18 +75,13 @@ Channel *bcm_new_channel(Bcm *b, int bin)                  /* 03 §4.6 new-chann
     ch->msgA = malloc(sizeof(Msg));
     msg_init(ch->msgA);
     ch->bin = bin;
-    ch->id = ++b->lastChannelId;
     first = b->frameCount - BCM_REPLAY_INIT;
     if (first < 1) first = 1;
     ch->nextFrame = first;
     ch->replayCounter = b->frameCount - first;
     ch->pipeline->frameBase = first - LIK_DELAY;            /* both ENVs output LIK_DELAY frames late */
+    bcm_add_channel(b, ch);
     ch->pipeline->id = ch->id;
-    if (b->nChannels == b->capChannels) {
-        b->capChannels = b->capChannels ? b->capChannels * 2 : 16;
-        b->channels = realloc(b->channels, (size_t)b->capChannels * sizeof(Channel *));
-    }
-    b->channels[b->nChannels++] = ch;
     return ch;
 }
 
@@ -132,15 +151,8 @@ static void mask(Bcm *b, int bin)
 static void update_channels(Bcm *b)                        /* 03 §4.6 */
 {
     int i, hiIdx = N_BINS - 1 - 10;
-    for (i = b->nChannels - 1; i >= 0; i--) {
-        if (b->channels[i]->state == CH_STATE_DEAD) {
-            Channel *ch = b->channels[i];
-            if (ch == b->currentChannel) bcm_set_current(b, NULL);
-            memmove(b->channels + i, b->channels + i + 1, (size_t)(b->nChannels - i - 1) * sizeof(Channel *));
-            b->nChannels--;
-            channel_free(ch);
-        }
-    }
+    for (i = b->nChannels - 1; i >= 0; i--)
+        if (b->channels[i]->state == CH_STATE_DEAD) bcm_remove_channel(b, i);
     for (i = 0; i < b->nChannels; i++) mask(b, b->channels[i]->bin);
     for (i = BCM_PEAK_SCAN_LO; i <= hiIdx; i++) {
         if (b->peakFlags[i]) {
@@ -210,24 +222,28 @@ static void state_machine(Channel *ch)                     /* 03 §4.9 */
     }
 }
 
+void bcm_add_edit(Channel *ch)
+{
+    Msg *m = ch->msgA;
+    int i, room, n, d = 0;
+    for (i = 0; i < m->replacedCount; i++) ch->frameReplaced += msg_rendered_len(&m->replaced[i]);
+    /* compose "delete d, append newTail" into this frame's single edit */
+    for (i = m->veq; i < m->replacedCount; i++) d += msg_rendered_len(&m->replaced[i]);
+    while (d > 0 && ch->frameNewCount > 0) d -= msg_rendered_len(&ch->frameNew[--ch->frameNewCount]);
+    ch->frameDelete += d > 0 ? d : 0;
+    room = MSG_CAPACITY - ch->frameNewCount;
+    n = m->newTailCount < room ? m->newTailCount : room;
+    memcpy(ch->frameNew + ch->frameNewCount, m->newTail, (size_t)n * sizeof(Char));
+    ch->frameNewCount += n;
+}
+
 static void channel_frame(Bcm *b, Channel *ch, const float *spectrum)   /* 03 §4.11 ChannelFrame */
 {
     Msg *m = ch->msgA;
     sig_process_frame(ch->pipeline, spectrum, b->peakRatio, b->noiseFloor, b->bandPeak, m);
     ch->bin = ch->pipeline->spm.spmCenterBin;
     ch->textRate = ch->textRate * BCM_TEXT_DECAY + (ch->pipeline->hasText ? (float)m->newTailCount : 0.0f);
-    if (ch->pipeline->hasText) {
-        int i, room, n, d = 0;
-        for (i = 0; i < m->replacedCount; i++) ch->frameReplaced += msg_rendered_len(&m->replaced[i]);
-        /* compose "delete d, append newTail" into this frame's single edit */
-        for (i = m->veq; i < m->replacedCount; i++) d += msg_rendered_len(&m->replaced[i]);
-        while (d > 0 && ch->frameNewCount > 0) d -= msg_rendered_len(&ch->frameNew[--ch->frameNewCount]);
-        ch->frameDelete += d > 0 ? d : 0;
-        room = MSG_CAPACITY - ch->frameNewCount;
-        n = m->newTailCount < room ? m->newTailCount : room;
-        memcpy(ch->frameNew + ch->frameNewCount, m->newTail, (size_t)n * sizeof(Char));
-        ch->frameNewCount += n;
-    }
+    if (ch->pipeline->hasText) bcm_add_edit(ch);
     state_machine(ch);
 }
 

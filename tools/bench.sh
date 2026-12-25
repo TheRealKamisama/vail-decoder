@@ -3,12 +3,13 @@
 # Engine speed and memory: tools/bench.sh [BUILD_DIR] (default build/, made by build.sh).
 # Synthesises the cases once into BUILD_DIR/benchdata/ (about 5 minutes of audio each, fixed seeds) and prints, for each,
 # the least user CPU time of 3 runs as seconds per hour of audio:
-#   idle     one engine fed noise spectra straight through API_Feed, no FE (an I/Q skimmer's empty slices)
+#   idle     one engine fed noise spectra, no FE (an I/Q skimmer's empty slices)
 #   noise    one engine and the FE on band noise
 #   2 sig    one engine and the FE, two stations (25 and 20 WPM)
 #   6 sig    one engine and the FE, six stations 18-32 WPM across the passband
+# with the joint decoder (API_FeedBins) and with the older one (API_Feed), and for each the bytes of an idle engine and of a
+# channel (glibc); then
 #   FE       the FE alone
-# then the bytes of an idle engine and of a channel (glibc).
 cd "$(dirname "$0")/.." || exit 1
 B=${1:-build}
 D=$B/benchdata
@@ -34,9 +35,12 @@ gen two -t "$(text 25 A)" -w 25 -f 600 -n 10 -j 0.03 -r 102 -S "880:20:-6:$(text
 gen sixa -t "$(text 22 C)" -w 22 -f 420 -n 10 -j 0.03 -r 103 -S "700:28:-3:$(text 28 D)" -S "960:18:-8:$(text 18 E)"
 gen sixb -t "$(text 25 F)" -w 25 -f 540 -n 10 -j 0.03 -r 104 -S "830:32:-5:$(text 32 G)" -S "1090:20:-2:$(text 20 H)"
 
-printf '%-8s' "idle";  "$B/bench" -i 300
-printf '%-8s' "noise"; "$B/bench" "$D/noise.wav"
-printf '%-8s' "2 sig"; "$B/bench" "$D/two.wav"
-printf '%-8s' "6 sig"; "$B/bench" "$D/sixa.wav" "$D/sixb.wav"
-printf '%-8s' "FE";    "$B/bench" -f "$D/two.wav"
-"$B/bench" -M "$D/two.wav"
+for old in "" "-P"; do
+    if [ -z "$old" ]; then echo "joint decoder"; else echo "older decoder"; fi
+    printf '%-8s' "idle";  "$B/bench" $old -i 300
+    printf '%-8s' "noise"; "$B/bench" $old "$D/noise.wav"
+    printf '%-8s' "2 sig"; "$B/bench" $old "$D/two.wav"
+    printf '%-8s' "6 sig"; "$B/bench" $old "$D/sixa.wav" "$D/sixb.wav"
+    "$B/bench" $old -M "$D/two.wav"
+done
+printf '%-8s' "FE"; "$B/bench" -f "$D/two.wav"

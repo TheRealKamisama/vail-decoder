@@ -20,7 +20,7 @@
 #endif
 
 #define RATE       8000
-#define RING_FRAMES (4 * RATE)               /* room for 4 s if decoding stalls */
+#define RING_FRAMES ((ma_uint32)(AUDIO_ROOM * RATE))    /* in case decoding stalls */
 #define FILTER_ORDER MA_MAX_FILTER_ORDER     /* keeps what lies above 4 kHz from aliasing into the band */
 
 /* Bytes taken from stdin at a time, and what they can become: at the lowest rate, 4 kHz, resampling doubles them. */
@@ -414,6 +414,11 @@ int  audio_is_device(const audio *a) { return a->kind == SRC_DEVICE; }
 int  audio_is_stream(const audio *a) { return a->kind == SRC_STDIN; }
 int  audio_failed(const audio *a) { return a->readFailed || (a->kind == SRC_DEVICE && a->stopped); }
 long audio_lost_samples(const audio *a) { return a->lost; }
+
+double audio_waiting(audio *a)
+{
+    return audio_is_device(a) ? ma_pcm_rb_available_read(&a->ring) / (double)RATE : 0.0;
+}
 
 void audio_close(audio *a)
 {

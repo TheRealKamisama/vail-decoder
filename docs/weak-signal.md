@@ -5,6 +5,9 @@ the speeds that matter in practice (18–30 WPM), and how they were measured. Ev
 compile-time switch. Setting the switch to `0` restores the reference behaviour, as for the other
 `*_TUNE_*` switches.
 
+It is about the decoder that reads powers (`API_Feed`, `vail_decode -P`). The joint decoder, which `vail_decode` and vail-cli use
+now, goes 3 to 4 dB further on the same grid: see [joint-decoder.md](joint-decoder.md).
+
 ## Results
 
 The weak-signal grid is `tools/weak.py --full`: 4200 cases at 18, 22, 25, 28 and 30 WPM, at SNRs from −4 to

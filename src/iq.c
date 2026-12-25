@@ -9,7 +9,8 @@
  * gives the power that a real tone of amplitude 2a gives in FE, and noise of the same density per Hz the same level.
  * Where rate / 7.8125 is not a product of 2, 3 and 5 the nearest such size is used, and the bins are a little closer or
  * further apart. A frame is 10.625 ms of input, rounded to whole samples and the remainder carried, so the frames keep
- * time with FE's over any length of input. */
+ * time with FE's over any length of input. The bins as complex numbers have the phase a carrier has at the middle of the
+ * window, had the frame been at its exact time: what the rounding shifts is turned back in each bin. */
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,7 @@ struct vail_iq {
     float *window;
     cpx *a, *b;                  /* FFT work, n each */
     float *out;                  /* n powers, in order of frequency */
+    float *bins;                 /* and the bins, re and im */
     stage stages[IQ_MAX_STAGES];
     int nStages;
 };
@@ -198,6 +200,7 @@ void vail_iq_free(vail_iq *q)
     free(q->a);
     free(q->b);
     free(q->out);
+    free(q->bins);
     free(q);
 }
 
@@ -220,7 +223,8 @@ vail_iq *vail_iq_new(double sampleRate)
     q->a = malloc((size_t)q->n * sizeof(cpx));
     q->b = malloc((size_t)q->n * sizeof(cpx));
     q->out = calloc((size_t)q->n, sizeof(float));
-    if (!q->ring || !q->window || !q->a || !q->b || !q->out || !plan(q)) {
+    q->bins = calloc((size_t)q->n, 2 * sizeof(float));
+    if (!q->ring || !q->window || !q->a || !q->b || !q->out || !q->bins || !plan(q)) {
         vail_iq_free(q);
         return NULL;
     }
@@ -256,6 +260,8 @@ int vail_iq_hop(const vail_iq *q)
 const float *vail_iq_process(vail_iq *q, const float *iq)
 {
     const int n = q->n, hop = vail_iq_hop(q), c = n / 2;
+    const double gain = sqrt(FE_POWER_SCALE);
+    double turn, late, tr, ti, wr, wi;
     cpx *x = q->a, *y = q->b;
     int i, k, s;
     for (i = 0; i < hop; i++) {
@@ -275,6 +281,11 @@ const float *vail_iq_process(vail_iq *q, const float *iq)
         run_stage(&q->stages[s], x, y);
         t = x; x = y; y = t;
     }
+    late = (double)q->frames * q->hopExact;
+    late -= floor(late);                                        /* samples by which the frame is before its exact time */
+    turn = FE_TWO_PI * (c + late) / n;                          /* bin k - c is to be turned by k - c times this */
+    wr = cos(turn * c); wi = -sin(turn * c);
+    tr = cos(turn); ti = sin(turn);
     for (k = 0; k < n; k++) {                                   /* bin k - c is at index (k - c) mod n */
         int j = k - c;
         double re, im, p;
@@ -282,7 +293,16 @@ const float *vail_iq_process(vail_iq *q, const float *iq)
         re = x[j].re;
         im = x[j].im;
         p = (re * re + im * im) * FE_POWER_SCALE;
-        q->out[k] = isfinite(p) ? (float)p : 0.0f;
+        if (isfinite(p)) {
+            q->out[k] = (float)p;
+            q->bins[2 * k] = (float)(gain * (re * wr - im * wi));
+            q->bins[2 * k + 1] = (float)(gain * (re * wi + im * wr));
+        } else {
+            q->out[k] = q->bins[2 * k] = q->bins[2 * k + 1] = 0.0f;
+        }
+        p = wr * tr - wi * ti; wi = wr * ti + wi * tr; wr = p;
     }
     return q->out;
 }
+
+const float *vail_iq_complex(const vail_iq *q) { return q->bins; }

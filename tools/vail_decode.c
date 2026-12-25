@@ -7,11 +7,12 @@
  *     -s     stream the host character list (API_CharAt) as it is produced
  *     -v     print state / pitch / SNR / WPM every API_POLL_FRAMES (15) frames to stderr
  *     -p HZ  lock the pitch at HZ from the start (API_PitchLock)
- *     -T F   write a per-frame trace of every channel pipeline to file F
- *     -E F   write every classified element of every channel to file F (id frame duration kind bin)
+ *     -T F   write a per-frame trace of every channel pipeline to file F; only the older decoder has one, so with -P
+ *     -E F   write every classified element of every channel to file F (id frame duration kind bin); with -P too
  *     -m     operating mode on: emulate a host that applies API_DeleteCount before appending,
  *            and print the resulting host text
  *     -c     with -a, also print each channel's Morse evidence (vail_channel_confidence): the last and the highest
+ *     -P     feed the engine powers only (API_Feed), as hosts without API_FeedBins do: the older decoder
  *     -q     with -m, also print a second line: each host character's confidence (vail_char.confidence), one per
  *            character of the first line, space-separated
  */
@@ -40,12 +41,12 @@ static int16_t *resample(const int16_t *in, long n, int rate, long *outN)
 
 int main(int argc, char **argv)
 {
-    int all = 0, stream = 0, verbose = 0, lockHz = 0, mode = 0, conf = 0, quality = 0, rate, i, frame = 0, hostLen = 0;
+    int all = 0, stream = 0, verbose = 0, lockHz = 0, mode = 0, conf = 0, quality = 0, powers = 0, rate, i, hostLen = 0;
     static char host[1 << 16];
     static float hostConf[1 << 16];
     const char *path = NULL;
-    long n, pos;
-    int16_t *s, tail[VAIL_HOP_SAMPLES];
+    long n, frame, frames;
+    int16_t *s;
     vail_fe *fe;
     vail_api *h;
     static char text[4096];
@@ -60,12 +61,13 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-m")) mode = 1;
         else if (!strcmp(argv[i], "-q")) quality = 1;
         else if (!strcmp(argv[i], "-c")) conf = 1;
+        else if (!strcmp(argv[i], "-P")) powers = 1;
         else if (!strcmp(argv[i], "-p") && i + 1 < argc) lockHz = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "-T") && i + 1 < argc) vail_trace = fopen(argv[++i], "w");
-        else if (!strcmp(argv[i], "-E") && i + 1 < argc) vail_elems = fopen(argv[++i], "w");
+        else if (!strcmp(argv[i], "-T") && i + 1 < argc) { vail_trace = fopen(argv[++i], "w"); powers = 1; }
+        else if (!strcmp(argv[i], "-E") && i + 1 < argc) { vail_elems = fopen(argv[++i], "w"); powers = 1; }
         else path = argv[i];
     }
-    if (!path) { fprintf(stderr, "usage: %s [-a] [-s] [-v] [-p HZ] file.wav\n", argv[0]); return 2; }
+    if (!path) { fprintf(stderr, "usage: %s [-a] [-s] [-v] [-m] [-P] [-p HZ] file.wav\n", argv[0]); return 2; }
     s = wav_read(path, &n, &rate);
     if (!s) { fprintf(stderr, "cannot read %s\n", path); return 1; }
     if (rate != VAIL_SAMPLE_RATE) {
@@ -77,22 +79,24 @@ int main(int argc, char **argv)
     h = API_New();
     if (lockHz > 0) API_PitchLock(h, lockHz);
     if (mode) API_ModeSet(h, 1);
-    memset(tail, 0, sizeof tail);
 
-    /* the file, then 4 s of silence so that the carrier drops and the tail is flushed */
-    for (pos = 0; pos < n + 4 * VAIL_SAMPLE_RATE; pos += VAIL_HOP_SAMPLES) {
-        const int16_t *blk;
-        float spec[VAIL_N_BINS];
-        int16_t tmp[VAIL_HOP_SAMPLES];
-        if (pos + VAIL_HOP_SAMPLES <= n) blk = s + pos;
-        else {
-            long k;
-            for (k = 0; k < VAIL_HOP_SAMPLES; k++) tmp[k] = (pos + k < n) ? s[pos + k] : 0;
-            blk = tmp;
+    /* the file, then silence: with powers only, 4 s, so that the carrier drops and the tail is flushed; else as much as
+     * API_Flush asks for, and that */
+    frames = (powers ? n + 4 * VAIL_SAMPLE_RATE : n + VAIL_FE_DELAY * VAIL_HOP_SAMPLES) + VAIL_HOP_SAMPLES - 1;
+    frames = frames / VAIL_HOP_SAMPLES + !powers;
+    for (frame = 1; frame <= frames; frame++) {
+        int flush = !powers && frame == frames;
+        if (flush) {
+            API_Flush(h, VAIL_FE_DELAY);
+        } else {
+            int16_t blk[VAIL_HOP_SAMPLES];
+            float spec[VAIL_N_BINS];
+            long pos = (frame - 1) * VAIL_HOP_SAMPLES, k;
+            for (k = 0; k < VAIL_HOP_SAMPLES; k++) blk[k] = pos + k < n ? s[pos + k] : 0;
+            memcpy(spec, vail_fe_process(fe, blk), sizeof spec);
+            if (powers) API_Feed(h, spec);
+            else API_FeedBins(h, vail_fe_bins(fe), vail_fe_outside(fe));
         }
-        memcpy(spec, vail_fe_process(fe, blk), sizeof spec);
-        API_Feed(h, spec);
-        frame++;
         if (mode) {
             int c, cnt = API_CharCount(h), d = API_DeleteCount(h);
             hostLen = d > hostLen ? 0 : hostLen - d;
@@ -102,7 +106,7 @@ int main(int argc, char **argv)
                 host[hostLen++] = (char)vc.ch;
             }
         }
-        if (all && frame % 32 == 0) {           /* remember every channel's latest text */
+        if (all && (frame % 32 == 0 || flush)) {           /* remember every channel's latest text */
             int c, k, nc = vail_channel_count_all(h);
             for (c = 0; c < nc; c++) {
                 int hz, id, len = vail_channel_text(h, c, text, sizeof text, &hz, &id);

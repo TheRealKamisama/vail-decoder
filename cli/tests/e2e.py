@@ -226,6 +226,8 @@ CASES = {
     "digits-beside":   ([{"hz": 800, "wpm": 25, "text": "1 1 1 11 111 0 0 0 00 000"},       # runs of dashes
                          {"hz": 900, "wpm": 18, "text": "11111 22222 00000 99999"}], 15, {}, (0.03, 0)),
     "three-100hz":     ([{"hz": 700, "wpm": 18}, {"hz": 800, "wpm": 25}, {"hz": 900, "wpm": 22}], 10, {}, (0.03, 0)),
+    "four-50hz":       ([{"hz": 700, "wpm": 25}, {"hz": 750, "wpm": 18}, {"hz": 800, "wpm": 22}, {"hz": 850, "wpm": 28}], 10, {}, (0.03, 0)),
+    "weak-between":    ([{"hz": 700, "wpm": 25, "snr": 14}, {"hz": 770, "wpm": 18, "snr": 2}, {"hz": 840, "wpm": 22, "snr": 14}], 2, {}, (0.03, 0)),
     "clipped":        ([{"hz": 700}], 20, {"drive": 4}, (0.05, 0)),
     "weak-far-strong": ([{"hz": 700, "wpm": 25, "snr": 30}, {"hz": 2500, "wpm": 20, "snr": 3}], 3, {}, (0.10, 0)),
     "weak-under-strong": ([{"hz": 600, "wpm": 28, "snr": 35}, {"hz": 1100, "wpm": 18, "snr": 6},
@@ -686,6 +688,14 @@ def wait_for(proc, seconds):
         return False
 
 
+def wait_until_read(rec, size, seconds=60):
+    """Until a recording has as much as the stream, but for what may still be in a buffer: how long that takes depends on the machine."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not (os.path.exists(rec) and os.path.getsize(rec) >= size - 8192):
+        time.sleep(0.05)
+    time.sleep(0.5)
+
+
 def check_signals_on_idle_stream():
     """Ctrl+C or SIGTERM ends a run whose stream has gone quiet, says what was heard, and finishes a recording."""
     if os.name == "nt":
@@ -699,7 +709,7 @@ def check_signals_on_idle_stream():
             p = subprocess.Popen([CLI, "-r", rec, "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             p.stdin.write(data)
             p.stdin.flush()
-            time.sleep(1.5)                  # the stream stays open, with nothing more on it
+            wait_until_read(rec, len(data))  # the stream stays open, with nothing more on it
             p.send_signal(sig)
             if not wait_for(p, 10):
                 problems.append("signal %d did not end the run" % sig)

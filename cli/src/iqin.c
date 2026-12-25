@@ -244,7 +244,7 @@ iqin *iqin_open_device(const char *sel, int rate)
         }
         if (!info) { report("no device matches \"%s\" (vail-cli --list shows them)", sel); goto fail_context; }
     }
-    r = ma_pcm_rb_init(ma_format_f32, 2, (ma_uint32)(4 * rate), NULL, NULL, &q->ring);    /* 4 s if decoding stalls */
+    r = ma_pcm_rb_init(ma_format_f32, 2, (ma_uint32)(AUDIO_ROOM * rate), NULL, NULL, &q->ring);    /* in case decoding stalls */
     if (r != MA_SUCCESS) { report("out of memory"); goto fail_context; }
     cfg = ma_device_config_init(ma_device_type_capture);
     cfg.capture.pDeviceID = info ? &info->id : NULL;
@@ -393,6 +393,7 @@ int  iqin_is_device(const iqin *q) { return q->kind == SRC_DEVICE; }
 int  iqin_is_stream(const iqin *q) { return q->kind == SRC_STDIN; }
 int  iqin_failed(const iqin *q) { return q->readFailed || (q->kind == SRC_DEVICE && q->stopped); }
 long iqin_lost_samples(const iqin *q) { return q->lost; }
+double iqin_waiting(iqin *q) { return iqin_is_device(q) ? ma_pcm_rb_available_read(&q->ring) / q->rate : 0.0; }
 
 void iqin_close(iqin *q)
 {

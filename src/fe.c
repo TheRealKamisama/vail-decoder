@@ -99,7 +99,19 @@ const float *vail_fe_process(vail_fe *fe, const int16_t *samples)
         int k = FE_BIN_FIRST + j;
         double re = fe->work[2 * k], im = fe->work[2 * k + 1];
         double p = (re * re + im * im) * FE_POWER_SCALE;
+        /* the window's centre is sample 512 of the FFT: with this sign every bin has the carrier's phase at that sample */
+        double g = (k & 1) ? -sqrt(FE_POWER_SCALE) : sqrt(FE_POWER_SCALE);
         fe->out[j] = isfinite(p) ? (float)p : 0.0f;
+        fe->cpx[2 * j] = (float)(re * g);
+        fe->cpx[2 * j + 1] = (float)(im * g);
+    }
+    fe->outside = 0.0f;
+    for (n = 1; n < FE_BIN_FIRST + FE_N_BINS + VAIL_OUTSIDE_BINS; n++) {
+        double p = (fe->work[2 * n] * fe->work[2 * n] + fe->work[2 * n + 1] * fe->work[2 * n + 1]) * FE_POWER_SCALE;
+        if ((n < FE_BIN_FIRST || n >= FE_BIN_FIRST + FE_N_BINS) && p > fe->outside) fe->outside = (float)p;
     }
     return fe->out;
 }
+
+const float *vail_fe_bins(const vail_fe *fe) { return fe->cpx; }
+float vail_fe_outside(const vail_fe *fe) { return fe->outside; }

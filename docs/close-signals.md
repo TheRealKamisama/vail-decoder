@@ -1,8 +1,10 @@
 # Close signals
 
-**Status: fixed for stations of similar strength down to about 60 Hz apart, and for a station 15 dB below its
-neighbour down to about 80 Hz.** What is left is listed under [What remains](#what-remains). All of these numbers come
-from synthetic audio; the fix has not been measured on a recording of a real band.
+**Status, in the decoder that reads powers (`API_Feed`, `vail_decode -P`): fixed for stations of similar strength down to
+about 60 Hz apart, and for a station 15 dB below its neighbour down to about 80 Hz.** What is left is listed under
+[What remains](#what-remains). The joint decoder, which `vail_decode` and vail-cli use now, reads closer stations and most of what
+remains: see [With the joint decoder](#with-the-joint-decoder). The rest of this document is about the other one. All of these
+numbers come from synthetic audio.
 
 This matters most to hosts that decode many signals at once, such as `cli/`. On a busy band, stations 100 Hz apart
 are normal.
@@ -199,3 +201,44 @@ above.
   SNR clip about 0.4 % of their samples, and three clip far more, with visible intermodulation channels (`2f1 − f2`).
   This is why the extra table above uses lower levels. `closepair.py`'s level table has the mild form. cwgen was not
   changed, since that would change the audio of existing grid rows.
+
+## With the joint decoder
+
+`API_FeedBins` has another way with neighbours ([joint-decoder.md](joint-decoder.md#the-band)): it knows the phase, so a neighbour can
+be filtered out or taken off, and the search for stations looks at the band without those that are read already. The same measurements
+on the same audio, `tools/closepair.py --seeds 4`, first/second station in percent; "old" is the decoder of the sections above:
+
+| second station | spacing (Hz) | 25 | 30 | 35 | 40 | 50 | 60 | 80 | 100 | 150 | 200 |
+| --- | --- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| level | old | 100/259 | 100/270 | 100/173 | 0/12 | 1/0 | 0/0 | 0/0 | 0/0 | 0/5 | 0/0 |
+| | **joint** | 100/141 | **8/0** | **0/0** | **0/0** | **0/0** | 0/0 | 0/0 | 0/0 | **0/0** | 0/0 |
+| 15 dB below | old | 100/99 | 100/97 | 100/99 | 0/75 | 0/73 | 0/48 | 0/3 | 0/1 | 0/0 | 0/0 |
+| | **joint** | 100/93 | **16/65** | **0/52** | **0/8** | **0/3** | **0/0** | **0/0** | **0/0** | 0/0 | 0/0 |
+
+It wrote no ghost letters in any of these cells. More than 100 % is one channel with letters made of both stations, and more of them than
+either sent. Cases that `closepair.py` does not have, six seeds each, 12 to 15 dB SNR for the strongest unless it says otherwise:
+
+| case | old | joint |
+| --- | --: | --: |
+| between two stations 8 dB stronger, 60 to 120 Hz from each | 0/86/0 | **0/0/0** |
+| the same, 12 dB, 60 Hz | 0/78/0 | **0/0/0** |
+| the same, 12 dB, 80 to 120 Hz | 0/86/0 | **0/0/0** |
+| 25 dB below the other, 80 / 100 / 150 Hz from it | 0/85, 0/83, 0/40 | **0/2, 0/5, 0/1** |
+| level, −10 dB SNR, 60 / 100 Hz | 12/14, 10/16 | **1/0, 1/0** |
+| four at 3 dB SNR, 100 Hz apart | 0/0/3/4 | **0/0/0/0** |
+| the same, 60 Hz apart | 0/0/6/1 | **0/0/0/0** |
+| the same, 50 Hz apart | 4/0/11/1 | **0/0/0/0** |
+| the same, 40 Hz apart | 2/21/16/12 | **0/1/9/0** |
+
+What remains is two stations less than about 35 Hz apart, or 60 Hz for one that is 15 dB weaker. A channel's filter is about as wide as
+the keying of a fast station, and closer than that nothing in one frame tells the two apart.
+
+**What went wrong on the way.** The test for static and key clicks (`is_click` in `src/jbm.c`) refuses a peak that has about as much power
+6 bins away on both sides. A station with neighbours 40 to 60 Hz away on both sides looks just like that, so four stations 50 Hz
+apart were all lost. Static fills the bins in between as well, and neighbours leave a dip there, so now every bin from 3 to 6 away
+counts, and a station that is being read is never taken for clicks. The test for a strong station's keying (`is_ghost`) asks
+whether anything is left while that station's key is up; with a second one on the other side it now waits until both keys are up, and if
+that hardly ever happens it cannot tell. Something always is left of a very strong station, because the window spreads a little of it over
+all bins, so what is left must also be a tenth of what is there while the key is down. That was first averaged over the last 5 s, in which a
+station that had begun together with strong ones was mostly not there yet: it was taken for their ghost, and its first letters were lost.
+Now only the time since the strong one began counts, and what reads as Morse has to look like a ghost twice in a row.

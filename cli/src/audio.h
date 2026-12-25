@@ -41,6 +41,8 @@ int  audio_is_device(const audio *a);            /* a sound device: its times ar
 int  audio_is_stream(const audio *a);            /* samples on stdin */
 int  audio_failed(const audio *a);               /* the device stopped on its own, or stdin could not be read */
 long audio_lost_samples(const audio *a);         /* samples dropped because decoding fell behind */
+double audio_waiting(audio *a);                 /* seconds of a device's audio that wait to be read; 0 for the others */
+#define AUDIO_ROOM 4.0                          /* and for how many there is room, in iqin.h too */
 void audio_close(audio *a);
 
 /* A WAV recording of what is read; NULL with a message on stderr on failure. */

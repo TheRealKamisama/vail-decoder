@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "vail_internal.h"
+#include "lng.h"
 
 static int failures = 0, checks = 0;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -766,6 +767,378 @@ static void test_chars(void)
     API_Free(h);
 }
 
+/* the joint decoder's language model: probabilities that add up, and what follows what */
+static float lng_after(const char *text, int sym)
+{
+    LngState s = lng_start();
+    float p[LNG_N];
+    for (; *text; text++) s = lng_next(s, *text == ' ' ? LNG_END : lng_symbol(*text));
+    lng_probs(s, p);
+    return p[sym];
+}
+static void test_lng(void)
+{
+    static const char *texts[] = { "", "C", "CQ ", "CQ DE K1", "5NN", "QXQZJ", "ZZ9", "THE WEATHER H", "/", "K1ABC/P " };
+    int i, k;
+    lng_init();
+    for (i = 0; i < 10; i++) {
+        double sum = 0;
+        float least = 1.0f;
+        for (k = 0; k < LNG_N; k++) { float p = lng_after(texts[i], k); sum += p; if (p < least) least = p; }
+        CHECK(NEAR(sum, 1.0, 1e-4) && least > 0.0f, "after '%s' the probabilities add up to %g, the least is %g", texts[i], sum, least);
+    }
+    CHECK(lng_after("C", lng_symbol('Q')) > 0.3f, "Q after C: %g", lng_after("C", lng_symbol('Q')));
+    CHECK(lng_after("5NN", LNG_END) > 0.5f, "a space after 5NN: %g", lng_after("5NN", LNG_END));
+    CHECK(lng_after("CQ DE K1AB", LNG_END) < 0.5f && lng_after("CQ DE K1ABC", LNG_END) > lng_after("CQ DE K1AB", LNG_END), "a callsign's end");
+    CHECK(lng_symbol('a') < 0 && lng_symbol(0) < 0, "symbols the model does not have");
+}
+
+/* feeds audio with its phase to its end, and gives the current channel's text; noise: standard deviation of what is added */
+static void joint_feed(vail_fe *fe, vail_api *h, const int16_t *a, long n, double noise)
+{
+    int16_t blk[FE_HOP_SAMPLES];
+    long f;
+    int k;
+    for (f = 0; f < n / FE_HOP_SAMPLES; f++) {
+        for (k = 0; k < FE_HOP_SAMPLES; k++) {
+            double v = a[f * FE_HOP_SAMPLES + k];
+            if (noise > 0) v += noise * sqrt(-2.0 * log(1.0 - t_urand())) * cos(2.0 * M_PI * t_urand());
+            blk[k] = (int16_t)lrint(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
+        vail_fe_process(fe, blk);
+        API_FeedBins(h, vail_fe_bins(fe), vail_fe_outside(fe));
+    }
+}
+static void joint_end(vail_fe *fe, vail_api *h)
+{
+    static const int16_t zero[FE_HOP_SAMPLES];
+    int k;
+    for (k = 0; k < VAIL_FE_DELAY; k++) { vail_fe_process(fe, zero); API_FeedBins(h, vail_fe_bins(fe), vail_fe_outside(fe)); }
+    API_Flush(h, VAIL_FE_DELAY);
+}
+
+/* the joint decoder through the public interface */
+static void test_joint(void)
+{
+    static int16_t a[8000 * 60];
+    static const struct { const char *text; double wpm, hz, noise; } t[] = {
+        { "CQ CQ DE K1ABC K1ABC K", 22, 700, 0 }, { "CQ TEST G4XYZ", 10, 500, 0 }, { "R TU 5NN 14 DE JA1XYZ", 38, 900, 0 },
+        { "UR RST 599 599 NAME BOB BOB", 55, 1100, 0 },
+        { "CQ CQ DE K1ABC K1ABC K", 20, 650, 19000 } };       /* 6000 over that: -10 dB over the band, -5 dB in 2500 Hz */
+    char text[1024];
+    int i, k, q_ok;
+    {   /* the bins' powers are the Spectrum, also after another instance's frame */
+        vail_fe *fe = vail_fe_new();
+        long n = keyed_audio("TEST", 25, 700, a, 8000 * 60), f;
+        double worst = 0;
+        for (f = 0; f < n / FE_HOP_SAMPLES; f++) {
+            const float *sp = vail_fe_process(fe, a + f * FE_HOP_SAMPLES), *b = vail_fe_bins(fe);
+            for (k = 0; k < N_BINS; k++) {
+                double d = fabs(b[2 * k] * (double)b[2 * k] + b[2 * k + 1] * (double)b[2 * k + 1] - sp[k]) / (sp[k] + 1e-12);
+                if (d > worst) worst = d;
+            }
+        }
+        CHECK(worst < 1e-5, "the bins' powers differ from the Spectrum by %g of it", worst);
+        vail_fe_free(fe);
+    }
+    for (i = 0; i < 5; i++) {
+        vail_fe *fe = vail_fe_new();
+        vail_api *h = API_New();
+        long n = keyed_audio(t[i].text, t[i].wpm, t[i].hz, a, 8000 * 60);
+        joint_feed(fe, h, a, n, t[i].noise);
+        joint_end(fe, h);
+        vail_current_text(h, text, sizeof text);
+        while (text[0] && text[strlen(text) - 1] == ' ') text[strlen(text) - 1] = 0;
+        CHECK(!strcmp(text, t[i].text), "joint decoder at %g WPM, noise %g: '%s' for '%s'", t[i].wpm, t[i].noise, text, t[i].text);
+        CHECK(abs(API_Wpm(h) - (int)t[i].wpm) <= 1 + t[i].wpm / 12, "speed %d for %g WPM", API_Wpm(h), t[i].wpm);
+        CHECK(abs(API_Pitch(h) - (int)t[i].hz) <= 8, "pitch %d for %g Hz", API_Pitch(h), t[i].hz);
+        for (k = 0; k < vail_channel_count_all(h); k++) {      /* a record for every byte, as with the other decoder */
+            vail_char c[256];
+            int len = vail_channel_text(h, k, text, sizeof text, NULL, NULL), q, got = vail_channel_chars(h, k, c, 256);
+            CHECK(len == got, "%d records for %d bytes", got, len);
+            for (q = 0; q < got && q < len; q++) CHECK(c[q].ch == (uint8_t)text[q] && c[q].confidence >= 0.0f && c[q].confidence <= VAIL_CONF_MAX, "record %d", q);
+        }
+        /* and afresh after the end */
+        n = keyed_audio("TEST DE W2XYZ", 25, 800, a, 8000 * 60);
+        joint_feed(fe, h, a, n, 0);
+        joint_end(fe, h);
+        for (k = 0, q_ok = 0; k < vail_channel_count_all(h); k++) { vail_channel_text(h, k, text, sizeof text, NULL, NULL); q_ok |= strstr(text, "W2XYZ") != NULL; }
+        CHECK(q_ok, "nothing decoded after API_Flush");
+        API_Free(h);
+        vail_fe_free(fe);
+    }
+    {   /* two instances fed in turn, one of them with a pin; and Morse is told from data */
+        static int16_t b[8000 * 60];
+        long na = keyed_audio("CQ DE K1ABC K1ABC K", 24, 600, a, 8000 * 60), nb = 8000 * 30, f;
+        vail_fe *fa = vail_fe_new(), *fb = vail_fe_new();
+        vail_api *ha = API_New(), *hb = API_New();
+        float sureA = -1e9f, sureB = -1e9f;
+        int bit = 0;
+        for (f = 0; f < nb; f++) {                             /* 45 bits per second, at random */
+            if (f % 176 == 0) bit = t_urand() < 0.5;
+            b[f] = (int16_t)lrint((bit ? 6000.0 : 0.0) * sin(2.0 * M_PI * 800.0 * f / 8000.0) + 600.0 * (t_urand() - 0.5));
+        }
+        API_PitchLock(ha, 600);
+        for (f = 0; f < nb / FE_HOP_SAMPLES; f++) {
+            if (f < na / FE_HOP_SAMPLES) joint_feed(fa, ha, a + f * FE_HOP_SAMPLES, FE_HOP_SAMPLES, 0);
+            joint_feed(fb, hb, b + f * FE_HOP_SAMPLES, FE_HOP_SAMPLES, 0);
+        }
+        joint_end(fa, ha); joint_end(fb, hb);
+        vail_current_text(ha, text, sizeof text);
+        CHECK(!strncmp(text, "CQ DE K1ABC K1ABC K", 19), "pinned: '%s'", text);
+        CHECK(API_Pitch(ha) > 590 && API_Pitch(ha) < 610, "pinned at %d Hz", API_Pitch(ha));
+        for (k = 0; k < vail_channel_count_all(ha); k++) { float e; vail_channel_confidence(ha, k, &e); if (e > sureA) sureA = e; }
+        for (k = 0; k < vail_channel_count_all(hb); k++) { float e; vail_channel_confidence(hb, k, &e); if (e > sureB) sureB = e; }
+        CHECK(sureA > 5.0f && sureB < 1.0f, "Morse scores %g, data %g", sureA, sureB);
+        API_Free(ha); API_Free(hb);
+        vail_fe_free(fa); vail_fe_free(fb);
+    }
+    {   /* stations taking turns: one 30 dB weaker answers a strong one 10 Hz beside it, at its own speed, and is answered */
+        static int16_t b[8000 * 60], all[8000 * 120];
+        static const struct { const char *text; double wpm, hz, level; } over[] = {
+            { "CQ CQ DE K1ABC K1ABC K", 26, 700, 1.0 }, { "K1ABC DE W2XYZ W2XYZ K", 19, 710, 0.0316 },
+            { "W2XYZ DE K1ABC UR RST 559 559 BK", 26, 700, 1.0 }, { "R TNX UR RST 599 NAME ED BK", 19, 710, 0.0316 } };
+        vail_fe *fe = vail_fe_new();
+        vail_api *h = API_New();
+        char want[256];
+        long n = 0, m, q;
+        want[0] = 0;
+        for (i = 0; i < 4; i++) {
+            m = keyed_audio(over[i].text, over[i].wpm, over[i].hz, b, 8000 * 60) - 8000 * 3;     /* an over ends, a second passes */
+            for (q = 0; q < m && n < 8000 * 120; q++, n++) all[n] = (int16_t)lrint(over[i].level * b[q] + 600.0 * (t_urand() - 0.5));
+            if (i) strcat(want, " ");
+            strcat(want, over[i].text);
+        }
+        joint_feed(fe, h, all, n, 0);
+        joint_end(fe, h);
+        vail_current_text(h, text, sizeof text);
+        while (text[0] && text[strlen(text) - 1] == ' ') text[strlen(text) - 1] = 0;
+        for (i = 0, k = 0; text[i]; i++) if (text[i] != ' ' || text[i + 1] != ' ') text[k++] = text[i];     /* an over ends in two */
+        text[k] = 0;
+        CHECK(!strcmp(text, want), "stations taking turns: '%s' for '%s'", text, want);
+        API_Free(h);
+        vail_fe_free(fe);
+    }
+    {   /* a tenth of the effort still reads clean keying, for one instance and shared among three; NULLs are passed over */
+        vail_api *hs[4];
+        vail_fe *fe = vail_fe_new();
+        long n = keyed_audio("CQ CQ DE K1ABC K1ABC K", 24, 700, a, 8000 * 60), f;
+        for (i = 0; i < 4; i++) hs[i] = i == 1 ? NULL : API_New();
+        API_Effort(hs[0], VAIL_EFFORT / 10);
+        for (f = 0; f < n / FE_HOP_SAMPLES; f++) {
+            vail_fe_process(fe, a + f * FE_HOP_SAMPLES);
+            for (i = 0; i < 4; i++) if (hs[i]) API_FeedBins(hs[i], vail_fe_bins(fe), vail_fe_outside(fe));
+            if (f % 8 == 0) vail_share_effort(hs + 1, 3, VAIL_EFFORT / 5);
+        }
+        for (i = 0; i < 4; i++) {
+            if (!hs[i]) continue;
+            API_Flush(hs[i], VAIL_FE_DELAY);
+            vail_current_text(hs[i], text, sizeof text);
+            CHECK(!strncmp(text, "CQ CQ DE K1ABC K1ABC K", 22), "with little effort, instance %d: '%s'", i, text);
+            API_Free(hs[i]);
+        }
+        vail_fe_free(fe);
+    }
+    {   /* a transmitter that is 30 Hz off as each mark begins, and one heard through a loudspeaker in a room */
+        static int16_t b[8000 * 60];
+        const char *want = "CQ CQ DE K1ABC K1ABC UR RST 599 K";
+        for (i = 0; i < 2; i++) {
+            vail_fe *fe = vail_fe_new();
+            vail_api *h = API_New();
+            long n = keyed_audio(want, 22, 700, a, 8000 * 60), f, on = -1;
+            double swing = 0.0, x = 0.0, y = 0.0;
+            for (f = 0; f < n; f++) {
+                double e;
+                int key = 0, q;
+                for (q = 0; q < 8; q++) if (f + q < n && abs(a[f + q]) > 1000) key = 1;      /* a period of the tone has 11 samples */
+                if (!key) on = -1; else if (on < 0) on = f;
+                if (i == 0) {
+                    if (key) swing += 2.0 * M_PI * 30.0 * exp(-(double)(f - on) / 160.0) / 8000.0;                        /* 20 ms */
+                    b[f] = (int16_t)lrint((key ? 6000.0 : 0.0) * sin(2.0 * M_PI * 700.0 * f / 8000.0 + swing));
+                } else {                                       /* 60 dB in 0.4 s: a resonance of the room at the tone */
+                    const double r = exp(-6.9 / (0.4 * 8000.0)), c = 2.0 * r * cos(2.0 * M_PI * 700.0 / 8000.0);
+                    const double tone = key ? 6000.0 * sin(2.0 * M_PI * 700.0 * f / 8000.0) : 0.0;
+                    e = 0.004 * tone + c * x - r * r * y;
+                    y = x; x = e;
+                    b[f] = (int16_t)lrint(0.5 * tone + e);
+                }
+                b[f] = (int16_t)(b[f] + lrint(600.0 * (t_urand() - 0.5)));
+            }
+            joint_feed(fe, h, b, n, 0);
+            joint_end(fe, h);
+            vail_current_text(h, text, sizeof text);
+            CHECK(!strncmp(text, want, strlen(want)), "%s: '%s'", i ? "in a room" : "chirp", text);
+            API_Free(h);
+            vail_fe_free(fe);
+        }
+    }
+    {   /* data modes are not Morse: PSK31, whose phase turns over between symbols, and RTTY, with one of two tones always on */
+        static int16_t b[8000 * 60];
+        for (i = 0; i < 2; i++) {
+            vail_fe *fe = vail_fe_new();
+            vail_api *h = API_New();
+            const long sym = i ? 176 : 256, n = 8000 * 40;
+            double was = 1.0, now = 1.0, ph = 0.0;
+            float most = -1e9f;
+            long f;
+            for (f = 0; f < n; f++) {
+                double w = (double)(f % sym) / (double)sym, v;
+                if (f % sym == 0) { was = now; now = i ? (t_urand() < 0.5 ? 1.0 : -1.0) : t_urand() < 0.5 ? was : -was; }
+                if (i) { ph += 2.0 * M_PI * (700.0 + 85.0 * now) / 8000.0; v = sin(ph); }
+                else v = (was == now ? was : was * cos(M_PI * w)) * sin(2.0 * M_PI * 700.0 * f / 8000.0);
+                b[f] = (int16_t)lrint(6000.0 * v + 600.0 * (t_urand() - 0.5));
+            }
+            joint_feed(fe, h, b, n, 0);
+            for (k = 0; k < vail_channel_count_all(h); k++) { float e; vail_channel_confidence(h, k, &e); if (e > most) most = e; }
+            CHECK(vail_channel_count_all(h) > 0 && most < 1.0f, "%s: %d channels, score %g", i ? "RTTY" : "PSK31", vail_channel_count_all(h), most);
+            API_Free(h);
+            vail_fe_free(fe);
+        }
+    }
+    {   /* four stations 50 Hz apart: those with others on both sides are not taken for static, and each is shown where it is */
+        static int16_t b[8000 * 60], all[8000 * 60];
+        static const struct { const char *text; double wpm; } st[] = {
+            { "CQ CQ CQ DE K1ABC K1ABC K", 25 }, { "TEST W1AW W1AW TEST W1AW", 18 }, { "G3XYZ DE OH2BH UR 599 599", 22 }, { "QRZ DE JA7QVI JA7QVI UP 2", 28 } };
+        vail_fe *fe = vail_fe_new();
+        vail_api *h = API_New();
+        long n = 0, m, q;
+        for (i = 0; i < 4; i++) {
+            m = keyed_audio(st[i].text, st[i].wpm, 600 + 50 * i, b, 8000 * 60);
+            for (q = 0; q < m; q++) all[q] = (int16_t)(all[q] + b[q]);
+            if (m > n) n = m;
+        }
+        joint_feed(fe, h, all, n, 0);
+        joint_end(fe, h);
+        for (i = 0; i < 4; i++) {
+            int hz = 0, found = 0;
+            for (k = 0; k < vail_channel_count_all(h) && !found; k++) { vail_channel_text(h, k, text, sizeof text, &hz, NULL); found = strstr(text, st[i].text) != NULL; }
+            CHECK(found && abs(hz - (600 + 50 * i)) <= 12, "of four stations close together, '%s' at %d Hz: %s, %d Hz", st[i].text, 600 + 50 * i, found ? "read" : "not read", hz);
+        }
+        API_Free(h);
+        vail_fe_free(fe);
+    }
+    {   /* transmitters that drift by 8 Hz a second, a loud one and a weak one: the carrier is followed, and no gap is taken for another's */
+        static int16_t b[8000 * 60];
+        const char *want = "CQ CQ DE K1ABC K1ABC UR RST 599 K";
+        for (i = 0; i < 2; i++) {
+            vail_fe *fe = vail_fe_new();
+            vail_api *h = API_New();
+            long n = keyed_audio(want, 22, 700, a, 8000 * 60), f, end = 0;
+            double ph = 0.0;
+            for (f = 0; f < n; f++) {
+                int key = 0, q;
+                for (q = 0; q < 8; q++) if (f + q < n && abs(a[f + q]) > 1000) key = 1;
+                if (key) end = f;
+                ph += 2.0 * M_PI * (900.0 - 8.0 * (double)f / 8000.0) / 8000.0;
+                b[f] = (int16_t)lrint((key ? (i ? 600.0 : 6000.0) : 0.0) * sin(ph) + 3000.0 * (t_urand() - 0.5));    /* 13 dB, -7 dB */
+            }
+            joint_feed(fe, h, b, n, 0);
+            joint_end(fe, h);
+            vail_current_text(h, text, sizeof text);
+            CHECK(!strncmp(text, want, strlen(want)), "drift, %s: '%s'", i ? "weak" : "loud", text);
+            CHECK(abs(API_Pitch(h) - (int)(900.0 - 8.0 * (double)end / 8000.0)) <= 8, "drift: ends at %d Hz, not %.0f", API_Pitch(h), 900.0 - 8.0 * (double)end / 8000.0);
+            API_Free(h);
+            vail_fe_free(fe);
+        }
+    }
+    {   /* a squelch: noise that begins after digital silence is not taken for the keying of the station beside a channel */
+        static int16_t b[8000 * 60], all[8000 * 70];
+        static const struct { const char *text; double wpm; int hz; } st[] = { { "CQ CQ DE K1ABC K1ABC K", 22, 600 }, { "TEST W1AW W1AW TEST", 18, 710 } };
+        vail_fe *fe = vail_fe_new();
+        vail_api *h = API_New();
+        long n = 0, m, q, most;
+        int read[2] = { 0, 0 }, other = 0, hz;
+        const char *t;
+        for (k = 0; k < 3; k++) {
+            n += 8000 * 3;
+            for (i = 0, most = 0; i < 2; i++) {
+                m = keyed_audio(st[i].text, st[i].wpm, st[i].hz, b, 8000 * 60);
+                for (q = 0; q < m && n + q < 8000 * 70; q++) all[n + q] = (int16_t)(all[n + q] + b[q] / 8);
+                if (m > most) most = m;
+            }
+            for (q = 0; q < most && n < 8000 * 70; q++, n++) all[n] = (int16_t)(all[n] + lrint(1000.0 * (t_urand() - 0.5)));
+        }
+        joint_feed(fe, h, all, n, 0);
+        joint_end(fe, h);
+        for (k = 0; k < vail_channel_count_all(h); k++) {
+            vail_channel_text(h, k, text, sizeof text, &hz, NULL);
+            for (i = 0; i < 2 && abs(hz - st[i].hz) > 12; i++) ;
+            if (i == 2) other += (int)strlen(text);
+            else for (t = text; (t = strstr(t, st[i].text)) != NULL; t++) read[i]++;
+        }
+        CHECK(read[0] == 3 && read[1] == 3 && other <= 2, "two stations behind a squelch: read %d and %d times of 3, and %d characters elsewhere", read[0], read[1], other);
+        API_Free(h);
+        vail_fe_free(fe);
+    }
+    {   /* a weaker station 60 Hz from two strong ones, which begin when it does after a time of noise: it is not taken for their keying */
+        static int16_t b[8000 * 36], all[8000 * 40];
+        static const struct { const char *text; double wpm; int hz, part; } st[] = {
+            { "CQ CQ CQ DE K1ABC K1ABC K1ABC PSE K", 25, 700, 8 }, { "TEST W1AW W1AW TEST W1AW W1AW TEST", 18, 760, 32 },
+            { "G3XYZ DE OH2BH UR 599 599 OP MATS", 22, 820, 8 } };
+        vail_fe *fe = vail_fe_new();
+        vail_api *h = API_New();
+        long n = 0, m, q;
+        for (i = 0; i < 3; i++) {
+            m = 8000 * 2 + keyed_audio(st[i].text, st[i].wpm, st[i].hz, b, 8000 * 36);
+            for (q = 8000 * 2; q < m; q++) all[q] = (int16_t)(all[q] + b[q - 8000 * 2] / st[i].part);
+            if (m > n) n = m;
+        }
+        for (q = 0; q < n; q++) all[q] = (int16_t)(all[q] + lrint(580.0 * (t_urand() - 0.5)));       /* 12, 0 and 12 dB */
+        joint_feed(fe, h, all, n, 0);
+        joint_end(fe, h);
+        for (i = 0; i < 3; i++) {
+            int hz = 0, found = 0;
+            for (k = 0; k < vail_channel_count_all(h) && !found; k++) {
+                vail_channel_text(h, k, text, sizeof text, &hz, NULL);
+                found = abs(hz - st[i].hz) <= 12 && strstr(text, st[i].text) != NULL;
+            }
+            CHECK(found, "of three stations that begin at once, '%s' at %d Hz is not read whole", st[i].text, st[i].hz);
+        }
+        API_Free(h);
+        vail_fe_free(fe);
+    }
+    {   /* a transmitter that drifts out of the band, with a channel pinned to it: the channel stays where there are bins */
+        static int16_t b[8000 * 60];
+        vail_fe *fe = vail_fe_new();
+        vail_api *h = API_New();
+        long n = keyed_audio("CQ CQ DE K1ABC K1ABC UR RST 599 K", 22, 700, a, 8000 * 60), f;
+        double ph = 0.0;
+        int low = 9999, high = 0;
+        for (f = 0; f < n; f++) {
+            int key = 0, q;
+            for (q = 0; q < 8; q++) if (f + q < n && abs(a[f + q]) > 1000) key = 1;
+            ph += 2.0 * M_PI * (960.0 + 300.0 * (double)f / (double)n) / 8000.0;
+            b[f] = (int16_t)lrint((key ? 6000.0 : 0.0) * sin(ph) + 600.0 * (t_urand() - 0.5));
+        }
+        API_PitchLock(h, 960);
+        for (f = 0; f < n / FE_HOP_SAMPLES; f++) {
+            joint_feed(fe, h, b + f * FE_HOP_SAMPLES, FE_HOP_SAMPLES, 0);
+            if (API_Pitch(h) < low) low = API_Pitch(h);
+            if (API_Pitch(h) > high) high = API_Pitch(h);
+        }
+        joint_end(fe, h);
+        vail_current_text(h, text, sizeof text);
+        for (i = k = 0; text[i]; i++) if (text[i] != ' ') text[k++] = text[i];
+        text[k] = 0;
+        CHECK(!strncmp(text, "CQCQDEK1ABC", 11), "a drifting transmitter: '%s'", text);
+        CHECK(low >= 950 && high >= 1150 && high <= 1192, "a drifting transmitter was followed from %d to %d Hz", low, high);
+        API_Free(h);
+        vail_fe_free(fe);
+    }
+    {   /* rubbish in: no crash, and nothing that is not a number out */
+        vail_api *h = API_New();
+        static float bins[2 * N_BINS];
+        long f;
+        for (f = 0; f < 600; f++) {
+            for (k = 0; k < 2 * N_BINS; k++) bins[k] = f % 50 == 0 ? NAN : f % 70 == 0 ? INFINITY : f < 300 ? 0.0f : (float)(t_urand() - 0.5);
+            API_FeedBins(h, bins, f % 90 == 0 ? NAN : 0.0f);
+        }
+        API_Flush(h, 0);
+        CHECK(API_Wpm(h) >= -1 && API_Wpm(h) < 80 && abs(API_Snr(h)) < 200, "after rubbish: %d WPM, SNR %d", API_Wpm(h), API_Snr(h));
+        API_Free(h);
+    }
+}
+
 int main(void)
 {
     test_fe();
@@ -783,6 +1156,8 @@ int main(void)
     test_instances();
     test_wrd();
     test_chars();
+    test_lng();
+    test_joint();
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

@@ -87,9 +87,9 @@ Keys in the view: `q` quits, `c` clears the log, the arrows, `PgUp`, `PgDn`, `Ho
 SNR column is the engine's own estimate, in its narrow bandwidth, so it reads higher than an SNR in 2500 Hz.
 
 Text can be revised as the decoder learns more, so a line is printed only once it is final: when no new text has come for 1.5
-seconds, as at the end of each over, or as soon as 60 characters are beyond the decoder's reach. Each line is the time the text
-started (UTC, or from the start of a file or stream), the pitch in Hz (with I/Q, the frequency in kHz), and the text. Prosigns
-are written `<AR>`, `<SK>`, `<BK>`.
+seconds, as at the end of each over, or as soon as 60 characters are beyond the decoder's reach. A line of fewer than 8 characters
+waits for 4 seconds, and a slow sender's for the time of 30 dots. Each line is the time the text started (UTC, or from the start of a
+file or stream), the pitch in Hz (with I/Q, the frequency in kHz), and the text. Prosigns are written `<AR>`, `<SK>`, `<BK>`.
 
 If `vail-cli -` is left with nothing on stdin, or its stream goes quiet, Ctrl+C and the view's keys still work.
 
@@ -118,37 +118,41 @@ an `auxi` chunk, and a name such as `14.040MHz`, `14040kHz` or `_14040000Hz` wil
 one, frequencies are offsets from the centre. `--iq` (`-q`) reads raw I/Q on stdin (u8 as `rtl_sdr` writes it, s8, s16 or
 f32, with `--rate`) or from a two-channel sound device. If the spectrum comes out mirrored, `--swap-iq` swaps I and Q.
 
-The work grows with the width decoded, which `--band` narrows, in kHz with I/Q. On a 4-core laptop (Zen 2), a 96 kHz
-recording of 20 m decodes at 14 times real time in 240 MB, and one of a busy 15 m at 7 times in 440 MB; 250 kS/s from an
-RTL-SDR over the 70 kHz of the CW segment decodes at 9 times real time.
+The work grows with the width decoded, which `--band` narrows, in kHz with I/Q, and with how much there is to hear. On a 4-core
+laptop (Zen 2), a 96 kHz recording of 20 m decodes at 3.8 times real time in 0.5 GB, and one of a busy 15 m at 3.5 times in 0.7 GB;
+250 kS/s from an RTL-SDR decode at about 6 times real time over 70 kHz with ten stations, and at 2.8 times in 1 GB over all of it with 70.
+When decoding falls behind a sound device that is being heard live, the engines are given less to do until it keeps up, so what a slow
+machine loses is the weakest signals; with a stream on stdin it is the sending program that drops samples, so narrow the band there.
 
 `tools/iqgen.py` and `tools/iqscore.py` in the repository measure the skimmer on synthetic bands with a known text
 ([docs/iq-bench.md](../docs/iq-bench.md)).
 
 ## Text that is not Morse
 
-The decoder reads anything that keys on and off as Morse, so speech, music and data modes such as RTTY come out as letters: many
-short pieces such as `E E  EE`, or random-looking text. The engine also scores each signal's keying, by how much better Morse
-timing explains it (dashes three dots long, letter gaps of three and word gaps of seven) than the best explanation that is not
-Morse. A line is printed only if its keying scores at least 1, either as the line is finished or on average while its text came
-in, and the full-screen view lists a signal only while its text scores that well, which takes a second or two of Morse. A note
+The decoder reads anything that keys on and off as Morse, so speech, music and data modes such as RTTY come out as letters. The
+engine also scores each signal: by how much better Morse timing explains its keying (dashes three dots long, letter gaps of three
+and word gaps of seven) than lengths at random would, by how sure it is of the letters and how likely they are to follow one
+another, and against it by the marks of data modes, a phase that is turned over between symbols or a second tone sent in the gaps.
+A line is printed only if it scores at least 1, either as the line is finished or on average while its text came
+in, and the full-screen view lists a signal only while its text scores that well. A note
 on stderr says how many lines were left out, `--all` shows everything, and `--json` gives each line's score.
 
-On 26 recordings with no Morse in them, from RTTY, FT8 and PSK31 to SSB, a crowded room and a piano, 55 of 46985 characters
-were printed. On synthetic audio, 3 minutes of each:
+On 26 recordings with no Morse in them, 67 minutes from RTTY, FT8 and PSK31 to SSB, a crowded room and a piano, 145
+characters were printed, in 6 of them. On synthetic audio, 3 minutes of each:
 
 | | Characters with `--all` | Printed |
 | --- | ---: | ---: |
-| Speech, SSB speech, music, RTTY, on-off data, noise | 18293 | 10 |
-| Morse, 162 long messages, from 20 dB down to −12 dB, with fading, static and hand keying | 10169 | 10167 |
-| Morse, 162 short messages such as `TU` and `R 73` | 910 | 861 |
+| Speech, SSB speech, music, RTTY, on-off data, noise | 9697 | 0 |
+| Morse, 162 long messages, from 20 dB down to −12 dB, with fading, static and hand keying | 10052 | 10041 |
+| Morse, 162 short messages such as `TU` and `R 73` | 919 | 830 |
 
-The score judges timing, so:
+So:
 
-- A message of only a second or two can be over before it scores 1, most often at −6 dB and below.
-- Keying far from the standard timing, such as a fast contest station that clips its spacing, can score low and be left out.
+- A short message close to the noise can be left out although it was read: `--all` shows it.
+- Keying far from the standard timing, random letters most of all, can score low and be left out.
 
-How the score works, and what it was measured on, is in [docs/engine-confidence.md](../docs/engine-confidence.md).
+How the score works is in [docs/joint-decoder.md](../docs/joint-decoder.md#is-it-morse), and what it is measured on in
+[docs/engine-confidence.md](../docs/engine-confidence.md).
 
 ## Install
 
@@ -192,7 +196,7 @@ threads, `text.c` tidies the text, `output.c` writes stdout, `view.c` is the ful
 stderr, `options.c` is the command line, and `main.c` runs it all.
 
 - **One engine sees 1 kHz, so five share the band.** vail decodes 128 bins of a 1024-point FFT. Instead of
-  mixing audio down five times, one FFT is run and overlapping slices of its spectrum go to five unmodified
+  mixing audio down five times, one FFT is run and overlapping slices of it go to five unmodified
   engines. They cover 203–3914 Hz, and each signal decodes as well as it would with an engine to itself.
 - **A channel is a station only if it keys independently.** Sidelobes, key clicks, harmonics of a clipping
   sound card and the same signal seen by two slices all carry energy only while something stronger is keyed.
@@ -218,12 +222,13 @@ only compiled.
 
 ## Known limits
 
-- With one neighbour, stations of similar strength are separated down to about 60 Hz apart, and a station 15 dB below
-  its neighbour down to about 80 Hz. Closer than that, or well below stations on both sides within about 120 Hz, expect
-  lost text. See [docs/close-signals.md](../docs/close-signals.md).
+- Stations of similar strength are told apart down to about 35 Hz, or 50 Hz with some on both sides, and a station 15 dB below its
+  neighbour down to about 60 Hz. Closer than that, expect lost text, of both stations when they are 25 Hz apart or less. See
+  [docs/close-signals.md](../docs/close-signals.md#with-the-joint-decoder).
 - Deep, slow fading costs characters, as it does for the engine on its own.
-- It needs a few seconds of a sender's keying to learn their timing before any text comes out.
-- Audio input only: there is no I/Q input yet, so the bandwidth is what the rig's audio carries, up to 3.9 kHz.
+- The view shows a letter about 0.7 s after it has ended, and the first one of a new station after about 1.7 s: the decoder waits
+  for what comes next, and a new signal is checked before it is shown.
+- From audio, the bandwidth is what the rig's receiver passes, up to 3.9 kHz. An SDR's I/Q has no such limit.
 
 ## License
 

@@ -5,6 +5,11 @@ code could not show up as `*` any more, because `CVD` only produces codes of the
 soup that looks like real text (`K 9 2 TO C QR 1K` for a message at −16 dB). The engine now gives each character a
 confidence, so that a host can fade the letters it guessed. Decoding is unchanged.
 
+This is about the decoder that reads powers (`API_Feed`). The joint decoder ([joint-decoder.md](joint-decoder.md)) gives the same
+margin, over hypotheses that are whole readings of the message, at the same moment. On the weak-signal
+grid it writes 1302 wrong characters where the older one writes 4698, and `lowSnr`, 1 below 2 there, marks 80 % of those and 10 % of the right ones
+(`python3 tools/charconf.py`).
+
 `vail_char.confidence` is in nats: how much more likely the text the decoder chose is than the best text with another
 character there, or none. `lowSnr` is 1 below 3, the default threshold. On the weak-signal grid:
 

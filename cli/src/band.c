@@ -22,6 +22,16 @@
 #define IQ_BATCH    8
 #define IQ_DITHER   1e-5f                   /* rms of the noise added to each of I and Q: -100 dBFS */
 
+/* How many hypotheses all engines together may hold (vail_share_effort), at 0.2 us each and frame of 10.6 ms: at worst, on a
+ * band full of noise and data, a fifth of a processor with audio and a third of one with I/Q. Four times as many read crowded
+ * bands no better. */
+#ifndef AUDIO_EFFORT
+#define AUDIO_EFFORT 10000
+#endif
+#ifndef IQ_EFFORT
+#define IQ_EFFORT    16000
+#endif
+
 /* vail_channel_text reports a slice bin as 200 + bin * 7.8125 Hz. */
 #define PITCH_TO_BIN(hz) ((int)lrint(((hz) - 200) / HZ_PER_BIN))
 
@@ -43,12 +53,19 @@
                                                answer sooner than 4 s, and each over is a line of its own */
 #define OVER_CHARS   8                      /* ... while a shorter one, as from a slow or fading sender, waits */
 #define LONG_QUIET_FRAMES 376               /* 4 s, for any line */
-#define DRAIN_FRAMES 377                    /* 4 s of silence lets the engines finish */
+#define QUIET_DOTS   30                     /* but no less than this many dots of the sender's: a slow 0 takes 22 */
 #define TEXT_CAP     (3 * MSG_CAPACITY + 8) /* a character renders to at most 3 bytes */
-#define TWIN_BINS    2                      /* 16 Hz: in an overlap of slices, two engines hear one signal this close */
+#define TWIN_BINS    2                      /* 16 Hz: in an overlap of slices, two engines hear one signal this close, ... */
+#define SAME_FRAMES  4                      /* ... and each of its characters at the same time but for this many frames */
+#define SURER_SCORE  15.0f                  /* one with a score this much higher has the signal, the other what is left of it */
+#define OTHER_BINS   2                      /* 16 Hz: an over that begins this far from the last one is another station's ... */
+#define OTHER_CHARS  2                      /* ... if it has this many characters, and has a line of its own */
+#define OWN_SCORE    10.0f                  /* a channel that was judged to be no station is one after all if it scores this ... */
+#define OWN_CHARS    10                     /* ... with so many characters ... */
+#define OWN_SHARED   4                      /* ... of which no other station has one in so many at the same time */
+#define WEAK_BESIDE  10                     /* a channel this many times stronger can cast a shadow that is lost in the noise */
 #define EDGE_NEAR    3                      /* frames: a shadow switches within this of the channel that makes it */
-#define LINE_BINS    8                      /* bins a channel is followed on while a line comes in */
-#define LINE_FADE_FRAMES 376.0              /* 4 s */
+#define WHERE_CHARS  15                     /* a line is where the middle one of its last characters was sent, this many */
 
 /* A line is shown when the engine's confidence that its keying is Morse (a log-odds) is at least this, either as the line
  * prints or on average while its text came in (line_score). */
@@ -60,26 +77,22 @@ typedef struct {
     int serial;                             /* this band's number for it */
     long born;                              /* frame it was first seen with text, for which of two twins is older */
     int bin;                                /* in the band's spectrum, so comparable between engines */
-    int lineBin[LINE_BINS];                 /* the bins the channel was on while the unprinted text came in, */
-    float lineEnergy[LINE_BINS];            /* ... and the power there, the older fading (follow_line_bin): the
-                                               station is where most of it was, as a channel left on silence wanders
-                                               over the noise */
-    int nLineBins;
     int snr, wpm, state;
     float score;                            /* the engine's confidence that this is Morse, a log-odds */
     float scoreSum;                         /* the score summed over the polls since the unprinted text began, */
     int scoreFrames;                        /* ... and those polls */
-    int hidden;                             /* not shown: outside the band, or not a station */
-    int passed;                             /* checks passed; at CHECKS_TO_PASS it is a station */
+    int outside;                            /* of the band asked for: not shown */
+    int passed;                             /* checks passed less those failed; at CHECKS_TO_PASS it is a station, and
+                                               at as many below 0 none, unless it shows to be one (reconsider) */
     int seen;
     int len;
     int chars;                              /* characters in the text, spaces not counted */
     int printed;                            /* characters already printed, spaces not counted */
     long dropped;                           /* the engine's count when the text was last taken */
     long changed;                           /* frame of the last change to the text */
-    long started;                           /* frame when the unprinted text began */
     char text[TEXT_CAP];
     unsigned char types[TEXT_CAP];          /* the word class of each byte of text (VAIL_WORD_*) */
+    vail_place places[TEXT_CAP];            /* ... and when and where its character was sent */
 } track;
 
 typedef struct { int engine, id, bin; } live_channel;
@@ -97,18 +110,21 @@ struct band {
     vail_fe *fe;
     vail_iq *iqfe;
     engine *eng;
+    vail_api **apis;                        /* the engines' instances once more, as vail_share_effort takes them */
     int nEngines;
+    int effort;                             /* hypotheses the engines may hold together */
     int loBin, hiBin;
     long frame;                             /* frames the engines have decoded */
     uint32_t rng;
     float *history;                         /* [HISTORY_BLOCKS][nBins][HISTORY_BLOCK] powers */
-    float *batch;                           /* spectra waiting for the engines, batchCap of them */
+    float *batch;                           /* spectra waiting for the engines, batchCap of them: their powers, ... */
+    float *batchBins;                       /* ... and the bins themselves, pairs re, im */
     int batchCap, batchFill;
     float *hold;                            /* each bin's peak, held with HOLD_DECAY: a bound on its peak in history */
     float holdBound;                        /* HOLD_DECAY^-(HISTORY_FRAMES - 1), and a margin for rounding */
-    float *jobBatch;                        /* with I/Q, the batch the engines are decoding while the next one is made */
+    float *jobBatch, *jobBins;              /* with I/Q, the batch the engines are decoding while the next one is made */
     int jobFill, jobCheck, jobRunning;
-    long jobFirst;
+    int jobEnds;                            /* the input ends with this batch */
     float *dithered;                        /* I/Q input with the dither added */
     int ditherCap;
     pool *pool;
@@ -145,16 +161,19 @@ static void make_engines(band *b, int first, int count)
 {
     int e;
     b->eng = calloc((size_t)(count > 0 ? count : 1), sizeof *b->eng);
-    if (!b->eng) abort();
+    b->apis = calloc((size_t)(count > 0 ? count : 1), sizeof *b->apis);
+    if (!b->eng || !b->apis) abort();
     for (e = 0; e < count; e++) {
         int start = first + e * SLICE_STEP;
         if (start > b->nBins - VAIL_N_BINS) start = b->nBins - VAIL_N_BINS;
         b->eng[e].start = start;
         if (start + SEARCH_HI < b->loBin || start + SEARCH_LO > b->hiBin) continue;   /* nothing to find there */
-        b->eng[e].api = API_New();
+        b->eng[e].api = b->apis[e] = API_New();
         if (!b->eng[e].api) abort();
+        API_BinGrid(b->eng[e].api, (start - b->centerBin) * b->binHz, b->binHz);
     }
     b->nEngines = count;
+    band_effort(b, 1.0);
 }
 
 band *band_new(const band_setup *s, band_line_fn *onLine, void *ctx)
@@ -206,10 +225,12 @@ band *band_new(const band_setup *s, band_line_fn *onLine, void *ctx)
     }
     b->history = calloc((size_t)HISTORY_FRAMES * (size_t)b->nBins, sizeof(float));
     b->batch = calloc((size_t)b->batchCap * (size_t)b->nBins, sizeof(float));
+    b->batchBins = calloc((size_t)b->batchCap * (size_t)b->nBins, 2 * sizeof(float));
     b->jobBatch = calloc((size_t)b->batchCap * (size_t)b->nBins, sizeof(float));
+    b->jobBins = calloc((size_t)b->batchCap * (size_t)b->nBins, 2 * sizeof(float));
     b->hold = calloc((size_t)b->nBins, sizeof(float));
     b->holdBound = (float)(pow(HOLD_DECAY, -(HISTORY_FRAMES - 1)) * 1.001);
-    if (!b->history || !b->batch || !b->jobBatch || !b->hold) abort();
+    if (!b->history || !b->batch || !b->batchBins || !b->jobBatch || !b->jobBins || !b->hold) abort();
     b->pool = pool_new(s->threads);
     if (!b->pool) abort();
     return b;
@@ -221,7 +242,8 @@ static float *history_frame(const band *b, long frame, int bin)
                         * HISTORY_BLOCK + (size_t)(frame % HISTORY_BLOCK);
 }
 
-static int is_station(const track *t) { return !t->hidden && t->passed >= CHECKS_TO_PASS; }
+static int is_station(const track *t) { return !t->outside && t->passed >= CHECKS_TO_PASS; }
+static int is_hidden(const track *t) { return t->outside || t->passed <= -CHECKS_TO_PASS; }
 
 /* Offset in s of its nth character, spaces not counted; its length if it has fewer. */
 static int offset_of_char(const char *s, int len, int nth)
@@ -241,19 +263,6 @@ static int count_chars(const char *s, int len)
     return n;
 }
 
-/* Whether an older channel of another engine is on the same signal, as in an overlap of slices. It is not final: when the
- * older one retires, as a drifting signal leaves its slice, this one carries on. */
-static int has_older_twin(const band *b, const track *t)
-{
-    int i;
-    for (i = 0; i < b->nTracks; i++) {
-        const track *o = b->tracks[i];
-        if (o == t || o->engine == t->engine || !o->seen || !is_station(o) || abs(o->bin - t->bin) > TWIN_BINS) continue;
-        if (o->born < t->born || (o->born == t->born && o->serial < t->serial)) return 1;
-    }
-    return 0;
-}
-
 /* How far the unprinted text's keying is Morse: the score now, or its mean while that text came in, whichever is higher.
  * The mean keeps a line whose station was followed by other keying before the line printed; the score now keeps a
  * short message, during which the score is still rising. */
@@ -263,35 +272,75 @@ static float line_score(const track *t)
     return mean > t->score ? mean : t->score;
 }
 
-/* Where the station of the unprinted text is: the bin its channel took the most power on, lately. */
-static int line_bin(const track *t)
+/* The bin of the text up to byte `to`: the median of its last characters', back to byte `from` at most. The channel itself may be
+ * elsewhere by now, as one left on silence wanders over the noise. */
+static int line_bin(const band *b, const track *t, int from, int to)
 {
-    int i, best = 0;
-    if (!t->nLineBins) return t->bin;
-    for (i = 1; i < t->nLineBins; i++)
-        if (t->lineEnergy[i] > t->lineEnergy[best]) best = i;
-    return t->lineBin[best];
+    int bins[WHERE_CHARS], n = 0, i;
+    while (to-- > from && n < WHERE_CHARS) {
+        int bin = b->eng[t->engine].start + PITCH_TO_BIN(t->places[to].pitchHz);
+        if (t->text[to] == ' ') continue;
+        for (i = n++; i > 0 && bins[i - 1] > bin; i--) bins[i] = bins[i - 1];
+        bins[i] = bin;
+    }
+    return n ? bins[n / 2] : t->bin;
 }
 
-/* Adds the power of the frames just decoded at the channel's bin, the older power fading with a time constant of
- * LINE_FADE_FRAMES, so that a drifting station is reported where it has been lately. */
-static void follow_line_bin(band *b, track *t, long first, int frames)
+/* How many bytes of the text from..to of t, spaces not counted, another track has as well: the same ones at the same time. */
+static int bytes_shared(const track *o, const track *t, int from, int to)
 {
-    float e = 0, fade = (float)exp(-(double)frames / LINE_FADE_FRAMES);
-    int i, k, bin = t->bin < 0 ? 0 : t->bin >= b->nBins ? b->nBins - 1 : t->bin;
-    for (k = 0; k < frames; k++) e += *history_frame(b, first + k, bin);
-    for (i = 0; i < t->nLineBins; i++) t->lineEnergy[i] *= fade;
-    for (i = 0; i < t->nLineBins && t->lineBin[i] != bin; i++) {}
-    if (i == t->nLineBins) {
-        if (t->nLineBins == LINE_BINS) {                 /* forget the one with the least */
-            for (i = 0, k = 1; k < LINE_BINS; k++) if (t->lineEnergy[k] < t->lineEnergy[i]) i = k;
-        } else {
-            t->nLineBins++;
-        }
-        t->lineBin[i] = bin;
-        t->lineEnergy[i] = 0;
+    int i, j = 0, k, n = 0;
+    for (i = from; i < to; i++) {
+        if (t->text[i] == ' ') continue;
+        while (j < o->len && o->places[j].frame < t->places[i].frame - SAME_FRAMES) j++;
+        for (k = j; k < o->len && o->places[k].frame <= t->places[i].frame + SAME_FRAMES; k++)
+            if (o->text[k] == t->text[i]) { n++; break; }
     }
-    t->lineEnergy[i] += e;
+    return n;
+}
+
+/* Whether a channel of another engine tells what t has from..to, as in an overlap of slices, where two engines hear one signal:
+ * an older one that has the same text, or one that is much surer to be Morse and has something else there, as t then has what is
+ * left of that one's signal. It is not final: when the other one retires, as a drifting signal leaves its slice, t carries on. And
+ * whether one of the same engine will, if t has retired: two of its channels that have come to be on one signal are made one. */
+static int told_by_other(const band *b, const track *t, int from, int to)
+{
+    int i, first, last, n = count_chars(t->text + from, to - from), bin = line_bin(b, t, from, to);
+    while (from < to && t->text[from] == ' ') from++;
+    if (!n || from >= to) return 0;
+    first = t->places[from].frame - SAME_FRAMES;
+    last = t->places[to - 1].frame + SAME_FRAMES;
+    for (i = 0; i < b->nTracks; i++) {
+        const track *o = b->tracks[i];
+        int a = 0, z;
+        if (o == t || !o->seen || (o->engine == t->engine ? t->seen || is_hidden(o) : !is_station(o))) continue;
+        while (a < o->len && (o->text[a] == ' ' || o->places[a].frame < first)) a++;
+        for (z = a; z < o->len && o->places[z].frame <= last; z++) {}
+        if (2 * count_chars(o->text + a, z - a) < n || abs(line_bin(b, o, a, z) - bin) > TWIN_BINS) continue;
+        if (2 * bytes_shared(o, t, from, to) >= n) {
+            if (o->born < t->born || (o->born == t->born && o->serial < t->serial)) return 1;
+            if (!t->seen && a >= offset_of_char(o->text, o->len, o->printed)) return 1;      /* it has not told it yet */
+        } else if (line_score(o) > line_score(t) + SURER_SCORE) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Where in the text from..to the next over begins: after the end of one, if both are long enough, or if it is another station's, some
+ * Hz away. `to` if none does. */
+static int next_over(const band *b, const track *t, int from, int to)
+{
+    int i, end, n;
+    while (from < to && t->text[from] == ' ') from++;
+    for (i = from + 1; i + 1 < to; i++) {
+        if (t->text[i - 1] != ' ' || t->text[i] != ' ' || t->text[i + 1] == ' ') continue;
+        for (end = i + 1; end < to && !(t->text[end] == ' ' && t->text[end - 1] == ' '); end++) {}
+        n = count_chars(t->text + i, end - i);
+        if (n >= OVER_CHARS && count_chars(t->text + from, i - from) >= OVER_CHARS) return i + 1;
+        if (n >= OTHER_CHARS && abs(line_bin(b, t, i, end) - line_bin(b, t, from, i)) >= OTHER_BINS) return i + 1;
+    }
+    return to;
 }
 
 /* Prints up to LINE_CHARS characters of the unprinted text, ending at the end of a word if it can. */
@@ -301,19 +350,23 @@ static void print_line(band *b, track *t)
     unsigned char lineTypes[TEXT_TIDY_SIZE(TEXT_CAP)];
     int from = offset_of_char(t->text, t->len, t->printed), to = from, n = 0, end;
     while (to < t->len && n < LINE_CHARS) n += t->text[to++] != ' ';
-    if (to < t->len && t->text[to] != ' ') {
+    end = next_over(b, t, from, to);
+    if (end < to) {
+        to = end;
+    } else if (to < t->len && t->text[to] != ' ') {
         int word = to;
         while (word > from && t->text[word - 1] != ' ') word--;
         if (word > from) to = word;
     }
     for (end = to; end > from && t->text[end - 1] == ' '; end--) {}
-    if (is_station(t) && end > from && !has_older_twin(b, t)) {
+    if (is_station(t) && end > from && !told_by_other(b, t, from, end)) {
         if (b->showAll || line_score(t) >= MIN_SCORE) {
             band_line out;
             text_tidy(t->text + from, t->types + from, end - from, line, lineTypes);
-            out.frame = t->started;
+            while (t->text[from] == ' ') from++;
+            out.frame = t->places[from].frame;
             out.channel = t->serial;
-            out.hz = bin_hz(b, line_bin(t));
+            out.hz = bin_hz(b, line_bin(b, t, from, end));
             out.snr = t->snr;
             out.wpm = t->wpm;
             out.score = line_score(t);
@@ -325,10 +378,18 @@ static void print_line(band *b, track *t)
         }
     }
     t->printed += count_chars(t->text + from, to - from);
-    t->started = b->frame;
     t->scoreSum = 0.0f;
     t->scoreFrames = 0;
-    t->nLineBins = 0;
+}
+
+/* Whether an over that has not been printed is followed by another, and the engine will not change it any more. */
+static int over_is_done(const band *b, const track *t)
+{
+    int from, to;
+    if (t->changed != b->frame || t->chars - REVISABLE_CHARS - t->printed < OTHER_CHARS) return 0;
+    from = offset_of_char(t->text, t->len, t->printed);
+    to = offset_of_char(t->text, t->len, t->chars - REVISABLE_CHARS);
+    return next_over(b, t, from, to) < to;
 }
 
 static void print_all(band *b, track *t)
@@ -346,7 +407,6 @@ static void track_update(band *b, track *t, const char *text, int len, const vai
     t->dropped = dropped;
     t->printed -= gone;
     if (t->printed < 0) t->printed = 0;
-    if (t->printed >= count_chars(t->text, t->len) - gone) t->started = b->frame;   /* new text */
     memcpy(t->text, text, (size_t)len + 1);
     t->len = len;
     t->chars = count_chars(text, len);
@@ -370,8 +430,8 @@ static track *new_track(band *b, int engine, int id, int bin)
     t->serial = ++b->nextSerial;
     t->born = b->frame;
     t->bin = bin;
-    t->hidden = bin < b->loBin || bin > b->hiBin;
-    t->started = t->changed = b->frame;
+    t->outside = bin < b->loBin || bin > b->hiBin;
+    t->changed = b->frame;
     if (b->nTracks == b->capTracks) {
         b->capTracks = b->capTracks ? 2 * b->capTracks : 16;
         b->tracks = realloc(b->tracks, (size_t)b->capTracks * sizeof *b->tracks);
@@ -381,8 +441,7 @@ static track *new_track(band *b, int engine, int id, int bin)
     return t;
 }
 
-/* first, frames: the frames the engines have just decoded */
-static void poll_channels(band *b, long first, int frames)
+static void poll_channels(band *b)
 {
     char text[TEXT_CAP];
     int e, i;
@@ -406,8 +465,8 @@ static void poll_channels(band *b, long first, int frames)
             b->channels[b->nChannels].id = id;
             b->channels[b->nChannels].bin = bin;
             b->nChannels++;
-            if (len <= 0) continue;                    /* still learning the sender's timing */
             t = find_track(b, e, id);
+            if (len <= 0 && !t) continue;              /* still learning the sender's timing; one that had text reads it again */
             if (!t) {
                 t = new_track(b, e, id, bin);
                 t->dropped = vail_channel_dropped(api, i);
@@ -418,10 +477,10 @@ static void poll_channels(band *b, long first, int frames)
             vail_channel_confidence(api, i, &t->score);
             track_update(b, t, text, len, b->chars, vail_channel_chars(api, i, b->chars, TEXT_CAP),
                          vail_channel_dropped(api, i));
+            vail_channel_places(api, i, t->places, TEXT_CAP);
             if (t->printed < t->chars) {
                 t->scoreSum += t->score;
                 t->scoreFrames++;
-                follow_line_bin(b, t, first, frames);
             }
         }
     }
@@ -516,6 +575,38 @@ static int find_edges(const float *level, float on, unsigned char *edge)
     return n;
 }
 
+/* The same for a signal so near the noise that its marks do not stand out: whether there is more at its bin than some bins
+ * beside it, on average, while a stronger channel is off. Returns as judge does. */
+static int judge_weak(band *b, const track *t, const float *mine, float peak)
+{
+    enum { ASIDE = 6, MIN_OFF_FRAMES = 64 };
+    static float below[HISTORY_FRAMES], above[HISTORY_FRAMES];
+    int c, k;
+    (void)levels(b, t->bin - ASIDE, below);
+    (void)levels(b, t->bin + ASIDE, above);
+    for (c = -1; c < b->nChannels; c++) {                /* -1: against none, whether it is there at all */
+        const float *other = NULL;
+        float otherPeak = 0, otherOn = 0, sum = 0, lo = 0, hi = 0;
+        int off = 0;
+        if (c >= 0) {
+            const track *o = find_track(b, b->channels[c].engine, b->channels[c].id);
+            if (o == t || (b->channels[c].id == t->id && b->channels[c].engine == t->engine) || (o && is_hidden(o))) continue;
+            if (peak_bound(b, b->channels[c].bin) < WEAK_BESIDE * peak) continue;
+            other = channel_levels(b, c, &otherPeak, &otherOn);
+            if (otherPeak < WEAK_BESIDE * peak) continue;
+        }
+        for (k = 1; k < HISTORY_FRAMES - 1; k++) {
+            if (mine[k] <= 0) continue;                  /* before the input began */
+            if (other && (other[k - 1] > otherOn || other[k] > otherOn || other[k + 1] > otherOn)) continue;
+            sum += mine[k]; lo += below[k]; hi += above[k];
+            off++;
+        }
+        if (off < MIN_OFF_FRAMES) return 0;
+        if (sum < (lo > hi ? lo : hi) * (1 + 3 / sqrtf((float)off))) return c < 0 ? 0 : -1;
+    }
+    return 1;
+}
+
 /* A station keys whatever other stations are doing. What carries energy only while a stronger channel is on, and switches
  * when that channel switches, is that channel's sidelobe, key click, harmonic, image or intermodulation, or the same signal
  * seen by the next engine: a key click is on for only a frame or two at each of its station's edges, and a sidelobe follows
@@ -530,7 +621,7 @@ static int judge(band *b, const track *t)
     float peak = levels(b, t->bin, mine), on = on_level(mine, peak);
     int c, k, onFrames = 0, myEdges;
     for (k = 0; k < HISTORY_FRAMES; k++) onFrames += mine[k] > on;
-    if (onFrames < MIN_ON_FRAMES) return 0;
+    if (onFrames < MIN_ON_FRAMES) return judge_weak(b, t, mine, peak);
     myEdges = find_edges(mine, on, myEdge);
     for (c = 0; c < b->nChannels; c++) {
         const track *o;
@@ -539,7 +630,7 @@ static int judge(band *b, const track *t)
         int both = 0;
         if (b->channels[c].id == t->id && b->channels[c].engine == t->engine) continue;
         o = find_track(b, b->channels[c].engine, b->channels[c].id);
-        if (o && o->hidden) continue;
+        if (o && is_hidden(o)) continue;
         if (peak_bound(b, b->channels[c].bin) < peak) continue;   /* weaker for certain, without its levels */
         other = channel_levels(b, c, &otherPeak, &otherOn);
         if (otherPeak < peak) continue;
@@ -547,7 +638,7 @@ static int judge(band *b, const track *t)
             if (!o || o->born > t->born || (o->born == t->born && o->serial > t->serial)) continue;
         }
         for (k = 0; k < HISTORY_FRAMES; k++) both += mine[k] > on && other[k] > otherOn;
-        if (both < onFrames * 9 / 10) continue;          /* on when that one is off: not its shadow */
+        if (10 * both < 9 * onFrames) continue;          /* on when that one is off: not its shadow */
         {
             int near = 0, j;
             find_edges(other, otherOn, otherEdge);
@@ -556,10 +647,40 @@ static int judge(band *b, const track *t)
                 for (j = k - EDGE_NEAR; j <= k + EDGE_NEAR; j++)
                     if (j >= 0 && j < HISTORY_FRAMES && otherEdge[j]) { near++; break; }
             }
-            if (near >= myEdges * 8 / 10) return -1;
+            if (10 * near >= 8 * myEdges) return -1;
         }
     }
     return 1;
+}
+
+/* A channel is judged as it begins, and what is on it then may be nothing, or a station in a deep fade, and another that answers
+ * there, or the same one a little later, is loud and clear. What keys only while another station does reads as that one does, or as
+ * nothing like Morse; so one that reads as Morse, and has text of its own, is a station. What came before that is left out. */
+static void reconsider(const band *b, track *t)
+{
+    int from = offset_of_char(t->text, t->len, t->printed), i, n;
+    if (t->score < MIN_SCORE) {
+        for (i = t->len - 2; i > from && !(t->text[i - 1] == ' ' && t->text[i] == ' '); i--) {}
+        if (i > from) t->printed += count_chars(t->text + from, i - from);
+        return;
+    }
+    n = t->chars - t->printed;
+    if (t->score < OWN_SCORE || n < OWN_CHARS) return;
+    for (i = 0; i < b->nTracks; i++) {
+        const track *o = b->tracks[i];
+        if (o == t || !o->seen || !is_station(o) || OWN_SHARED * bytes_shared(o, t, from, t->len) < n) continue;
+        t->printed = t->chars - OWN_CHARS / 2;           /* it has been told */
+        return;
+    }
+    t->passed = CHECKS_TO_PASS;
+}
+
+/* How long the text must not have changed for its line to be over */
+static long quiet_frames(const track *t)
+{
+    long quiet = t->chars - t->printed >= OVER_CHARS ? QUIET_FRAMES : LONG_QUIET_FRAMES;
+    long dots = t->wpm > 0 ? QUIET_DOTS * 1200L * VAIL_SAMPLE_RATE / (1000L * VAIL_HOP_SAMPLES * t->wpm) : 0;
+    return dots > quiet ? dots : quiet;
 }
 
 static void settle(band *b, int check)
@@ -583,16 +704,12 @@ static void settle(band *b, int check)
             b->tracks[i] = b->tracks[--b->nTracks];
             continue;
         }
-        if (!t->hidden && t->passed < CHECKS_TO_PASS && check) {
-            int verdict = judge(b, t);
-            if (verdict < 0) t->hidden = 1;
-            else t->passed += verdict;
+        if (check && !t->outside && t->passed < CHECKS_TO_PASS) {
+            if (is_hidden(t)) reconsider(b, t);
+            else t->passed += judge(b, t);
         }
-        while (is_station(t) && count_chars(t->text, t->len) - REVISABLE_CHARS - t->printed >= LINE_CHARS)
-            print_line(b, t);
-        if (is_station(t) && b->frame - t->changed >= QUIET_FRAMES
-            && (b->frame - t->changed >= LONG_QUIET_FRAMES || t->chars - t->printed >= OVER_CHARS))
-            print_all(b, t);
+        while (is_station(t) && (t->chars - REVISABLE_CHARS - t->printed >= LINE_CHARS || over_is_done(b, t))) print_line(b, t);
+        if (is_station(t) && b->frame - t->changed >= quiet_frames(t)) print_all(b, t);
     }
 }
 
@@ -623,7 +740,15 @@ static void feed_engine(void *ctx, int e)
     vail_api *api = b->eng[e].api;
     int f;
     if (!api) return;
-    for (f = 0; f < b->jobFill; f++) API_Feed(api, b->jobBatch + (size_t)f * (size_t)b->nBins + (size_t)b->eng[e].start);
+    for (f = 0; f < b->jobFill; f++) {
+        const float *p = b->jobBatch + (size_t)f * (size_t)b->nBins;
+        float outside = 0.0f;
+        int k, start = b->eng[e].start;
+        for (k = start - VAIL_OUTSIDE_BINS; k < start + VAIL_N_BINS + VAIL_OUTSIDE_BINS; k++)
+            if (k >= 0 && k < b->nBins && (k < start || k >= start + VAIL_N_BINS) && p[k] > outside) outside = p[k];
+        API_FeedBins(api, b->jobBins + 2 * ((size_t)f * (size_t)b->nBins + (size_t)start), outside);
+    }
+    if (b->jobEnds) API_Flush(api, VAIL_FE_DELAY);
 }
 
 /* Waits for the engines to finish the batch they have, and takes what became of the text. */
@@ -633,19 +758,19 @@ static void finish_batch(band *b)
     pool_finish(b->pool);
     b->jobRunning = 0;
     b->frame += b->jobFill;
-    poll_channels(b, b->jobFirst, b->jobFill);
+    poll_channels(b);
     settle(b, b->jobCheck);
 }
 
 /* Hands the spectra waiting in the batch to the engines and keeps them for judging. With I/Q the engines decode them
  * while the next batch is made, and the text is taken when that one is handed over; with audio, at once. */
-static void run_batch(band *b)
+static void run_batch(band *b, int ends)
 {
     long first;
     int f, k;
     float *t;
     finish_batch(b);
-    if (!b->batchFill) return;
+    if (!b->batchFill && !ends) return;
     first = b->frame + 1;
     for (f = 0; f < b->batchFill; f++) {
         const float *p = b->batch + (size_t)f * (size_t)b->nBins;
@@ -657,10 +782,12 @@ static void run_batch(band *b)
         }
     }
     t = b->jobBatch; b->jobBatch = b->batch; b->batch = t;
+    t = b->jobBins; b->jobBins = b->batchBins; b->batchBins = t;
+    b->jobEnds = ends;
     b->jobFill = b->batchFill;
-    b->jobFirst = first;
     b->jobCheck = (first + b->batchFill - 1) / CHECK_FRAMES != (first - 1) / CHECK_FRAMES;
     b->batchFill = 0;
+    if (b->iq || first % IQ_BATCH == 0) vail_share_effort(b->apis, b->nEngines, b->effort);
     pool_start(b->pool, b->nEngines, feed_engine, b);
     b->jobRunning = 1;
     if (!b->iq) finish_batch(b);
@@ -670,16 +797,21 @@ void band_feed(band *b, const int16_t *samples)
 {
     int16_t dithered[VAIL_HOP_SAMPLES];
     float *power = b->batch + (size_t)b->batchFill * (size_t)b->nBins;
+    float *bins = b->batchBins + 2 * (size_t)b->batchFill * (size_t)b->nBins;
+    const double gain = sqrt(FE_POWER_SCALE);
     int k;
     add_dither(b, samples, dithered);
     vail_fe_process(b->fe, dithered);
-    for (k = 0; k < AUDIO_SLICE_FIRST; k++) power[k] = 0.0f;
+    for (k = 0; k < AUDIO_SLICE_FIRST; k++) power[k] = bins[2 * k] = bins[2 * k + 1] = 0.0f;
     for (k = AUDIO_SLICE_FIRST; k < AUDIO_BINS; k++) {
-        double re = b->fe->work[2 * k], im = b->fe->work[2 * k + 1];
-        double p = (re * re + im * im) * FE_POWER_SCALE;
-        power[k] = isfinite(p) ? (float)p : 0.0f;
+        double re = b->fe->work[2 * k] * gain, im = b->fe->work[2 * k + 1] * gain;
+        double p = re * re + im * im;
+        if (!isfinite(p)) re = im = p = 0.0;
+        power[k] = (float)p;
+        bins[2 * k] = (float)(k & 1 ? -re : re);          /* the phase at the middle of the window, as vail_fe_bins has it */
+        bins[2 * k + 1] = (float)(k & 1 ? -im : im);
     }
-    if (++b->batchFill == b->batchCap) run_batch(b);
+    if (++b->batchFill == b->batchCap) run_batch(b, 0);
 }
 
 /* Uniform noise of the given rms: cheap, and as good as Gaussian at a level this far below everything else. */
@@ -700,7 +832,14 @@ void band_feed_iq(band *b, const float *iq)
     else memset(b->dithered, 0, (size_t)n * 2 * sizeof(float));   /* the drain: silence, which no channel starts on */
     memcpy(b->batch + (size_t)b->batchFill * (size_t)b->nBins, vail_iq_process(b->iqfe, b->dithered),
            (size_t)b->nBins * sizeof(float));
-    if (++b->batchFill == b->batchCap) run_batch(b);
+    memcpy(b->batchBins + 2 * (size_t)b->batchFill * (size_t)b->nBins, vail_iq_complex(b->iqfe), (size_t)b->nBins * 2 * sizeof(float));
+    if (++b->batchFill == b->batchCap) run_batch(b, 0);
+}
+
+void band_effort(band *b, double share)
+{
+    b->effort = (int)((b->iq ? IQ_EFFORT : AUDIO_EFFORT) * share);
+    if (b->effort < b->nEngines) b->effort = b->nEngines;
 }
 
 int band_hop(const band *b) { return b->iq ? vail_iq_hop(b->iqfe) : VAIL_HOP_SAMPLES; }
@@ -709,12 +848,13 @@ void band_finish(band *b)
 {
     static const int16_t silence[VAIL_HOP_SAMPLES];
     int i;
-    for (i = 0; i < DRAIN_FRAMES; i++) {
+    for (i = 0; i < VAIL_FE_DELAY; i++) {
         if (b->iq) band_feed_iq(b, NULL);
         else band_feed(b, silence);
     }
-    run_batch(b);
+    run_batch(b, 1);
     finish_batch(b);
+    for (i = 0; i < CHECKS_TO_PASS; i++) settle(b, 1);   /* what has just come up is judged by what there is */
     for (i = 0; i < b->nTracks; i++) print_all(b, b->tracks[i]);
 }
 
@@ -736,12 +876,13 @@ int band_signals(const band *b, band_signal *out, int max, int unprintedOnly)
         const track *t = b->tracks[i];
         band_signal s;
         int j, from = 0, len, cut;
-        if (!is_station(t) || has_older_twin(b, t)) continue;
+        if (!is_station(t)) continue;
         if (!b->showAll && line_score(t) < MIN_SCORE) continue;
         if (unprintedOnly) {
             if (t->printed >= count_chars(t->text, t->len)) continue;
             from = offset_of_char(t->text, t->len, t->printed);
         }
+        if (told_by_other(b, t, from, t->len)) continue;
         len = text_tidy(t->text + from, t->types + from, t->len - from, tidy, tidyTypes);
         plain_newest_word(tidy, tidyTypes, len);
         cut = len < BAND_LIVE_TEXT ? 0 : len - (BAND_LIVE_TEXT - 1);   /* the newest text is what is kept */
@@ -802,10 +943,13 @@ void band_free(band *b)
     free(b->levelFrame);
     free(b->history);
     free(b->batch);
+    free(b->batchBins);
     free(b->jobBatch);
+    free(b->jobBins);
     free(b->hold);
     free(b->dithered);
     for (e = 0; e < b->nEngines; e++) API_Free(b->eng[e].api);
+    free(b->apis);
     free(b->eng);
     pool_free(b->pool);
     vail_fe_free(b->fe);

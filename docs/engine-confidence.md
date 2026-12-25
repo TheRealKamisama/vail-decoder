@@ -14,6 +14,20 @@ more, and its text filter is gone. Decoding is unchanged.
 | Morse, 162 short messages, symbols lost | 65 of 910 (7.1 %) | **49 of 910 (5.4 %)** | < 7.1 % |
 | 26 recordings with no Morse in them, symbols shown | 7879 | **55** | |
 
+**With the joint decoder.** This document describes the score of the old decoder (`API_Feed`), which has not changed. `vail_decode` and
+vail-cli now feed the engine complex bins, and so get the score of the joint decoder. It is the same function, on the same scale and with
+the same threshold of 1, but another calculation: [joint-decoder.md](joint-decoder.md#is-it-morse). The same measurements with it:
+
+| | Older decoder | Joint decoder |
+| --- | ---: | ---: |
+| Speech, SSB speech, music, RTTY, on-off data, pumped noise, synthetic, symbols shown | 10 of 18293 | **0 of 9697** |
+| Morse, 162 long messages, symbols lost | 2 of 10169 | 11 of 10052 (0.1 %) |
+| Morse, 162 short messages, symbols lost | 49 of 910 (5.4 %) | 89 of 919 (9.7 %) |
+| 26 recordings with no Morse in them, 67 minutes, symbols shown | 89 | 145 |
+
+The short messages that it leaves out are nearly all at −10 and −12 dB. Of the recordings without Morse it shows text in 6 (18 lines); the
+older decoder showed some in 12 (21 lines).
+
 ## The problem
 
 Noise and copyable CW were never the problem: white noise, filtered noise and static print nothing, and a station is copied well down to about −9 dB

@@ -44,6 +44,26 @@ file; pinned, it was restarted after 45 s and the rest decoded well. The second 
 **Harmonics above the spectrum.** Some files key at 830–850 Hz with the cleanest keying in the harmonics at 1500–2500 Hz,
 which `FE` does not see. That is a property of these recordings rather than of band signals.
 
+## With the joint decoder
+
+`API_FeedBins` ([joint-decoder.md](joint-decoder.md)) reads the same recordings like this:
+
+| | old | joint |
+| --- | ---: | ---: |
+| best channel of each file | 41.9 % | **8.7 %** |
+| channel with the highest Morse score | 44.8 % | **9.3 %** |
+| host text (the current channel) | 60.4 % | **8.7 %** |
+| decoder pinned at the best channel's pitch | 41.6 % | **9.1 %** |
+
+Ten of the 14 telegrams are read with 0 to 4 % of errors, and the other four (`2`, `3`, `6`, `5`) with 7, 13, 13 and 17 %. The channel with
+the highest Morse score is the best one in 14 of the 15 files.
+
+What made the difference is that echoes are part of the model ([The sender's ways](joint-decoder.md#the-senders-ways)): they are taken
+off instead of filling the gaps, so the speed is right from the start.
+
+`Oct 11 125p telegram` is not a telegram: its sound is a contact between two stations, IZ0KBW/4 and IU3GKO, so all of it counts as wrong,
+for either decoder. Without it, the joint decoder's best channels have 3.8 % and the old one's 39.5 %.
+
 ## Character confidence
 
 On the pinned decodes, the share of wrong / right characters below each confidence:

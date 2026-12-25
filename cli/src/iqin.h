@@ -36,6 +36,7 @@ int  iqin_is_device(const iqin *q);
 int  iqin_is_stream(const iqin *q);
 int  iqin_failed(const iqin *q);
 long iqin_lost_samples(const iqin *q);
+double iqin_waiting(iqin *q);
 void iqin_close(iqin *q);
 
 #endif
