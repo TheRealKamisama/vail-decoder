@@ -20,7 +20,7 @@ the same threshold of 1, but another calculation: [joint-decoder.md](joint-decod
 
 | | Older decoder | Joint decoder |
 | --- | ---: | ---: |
-| Speech, SSB speech, music, RTTY, on-off data, pumped noise, synthetic, symbols shown | 10 of 18293 | **0 of 9697** |
+| Speech, SSB speech, music, RTTY, on-off data, pumped noise, synthetic, symbols shown | 10 of 18293 | **0 of 9642** |
 | Morse, 162 long messages, symbols lost | 2 of 10169 | 11 of 10052 (0.1 %) |
 | Morse, 162 short messages, symbols lost | 49 of 910 (5.4 %) | 89 of 919 (9.7 %) |
 | 26 recordings with no Morse in them, 67 minutes, symbols shown | 89 | 145 |

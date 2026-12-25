@@ -142,7 +142,7 @@ characters were printed, in 6 of them. On synthetic audio, 3 minutes of each:
 
 | | Characters with `--all` | Printed |
 | --- | ---: | ---: |
-| Speech, SSB speech, music, RTTY, on-off data, noise | 9697 | 0 |
+| Speech, SSB speech, music, RTTY, on-off data, noise | 9642 | 0 |
 | Morse, 162 long messages, from 20 dB down to −12 dB, with fading, static and hand keying | 10052 | 10041 |
 | Morse, 162 short messages such as `TU` and `R 73` | 919 | 830 |
 
