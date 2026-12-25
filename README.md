@@ -13,18 +13,57 @@ vail takes 8 kHz audio. It finds every CW signal in the 200–1200 Hz band, foll
 own channel, learns each sender's timing, and produces text that is revised as more context arrives.
 Its I/Q front end takes an SDR's complex baseband instead, so that engines side by side can decode a whole span.
 
+## Against other decoders
+
+Nineteen other CW decoders got the same audio as vail: no pitch, no speed, no hint of the text. One script scored them all. The test
+halves of the sets were locked until vail was finished and then scored once (the telegrams are an exception, see
+[docs/versus.md](docs/versus.md)). On them vail is **ahead on eight of eleven sets and level with the best on two**. On the last one, made by
+cwformer's author, it is level or behind, depending on how one counts.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/versus-snr-dark.svg">
+  <img src="docs/versus-snr.svg" width="860" alt="Errors per 100 characters against SNR. At -10 dB vail makes 5, the next best decoder 22, the others 28 to 70. At -12 dB vail makes 11, the next best 45. At -14 dB vail makes 29, the next best 69.">
+</picture>
+
+Errors per 100 characters on the test halves, the lowest of each row in bold:
+
+| Test set | vail | cwformer | deepcw | picw | morse_rs | morsedecode | best of the rest |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| weak and disturbed signals (synthetic) | **6.6** | 31.4 | 38.3 | 41.9 | 39.9 | 40.9 | modern_cw 22.3 |
+| two stations taking turns (synthetic) | **0.02** | 0.18 | 0.20 | 16.8 | – | 10.4 | morsedec 1.3 |
+| clips from the air | **1.8** | 2.4\* | 2.4 | 2.7 | 4.1 | 3.6 | – |
+| ... with noise or another station added | **20.3** | 27.5 | 38.5 | 38.8 | 37.8 | 47.9 | – |
+| real telegrams | **5.9** | 23.7 | 7.6 | 44.4 | 6.0 | 35.9 | morseformer 14.8 |
+| radio recordings from cwformer's test | 3.0 | 3.1 | 5.8 | **2.9** | 7.3 | 5.5 | – |
+| picw's own test set | **0.7** | 28.4 | 52.7 | 2.1 | 18.3 | 66.4 | – |
+| morsedecode's own | **4.0** (5.5) | 23.6 | 22.5 | 28.1 | 35.3 | 12.0 | – |
+| morseformer's own | **3.5** (3.6) | 17.9 | 24.2 | 17.7 | 19.1 | 22.5 | morseformer 32.3 |
+| morse_rs's own | **6.8** (11.3) | 19.4\* | 31.5 | 38.0 | 19.3 | 33.2 | – |
+| cwformer's own | **18.1** (31.7) | 18.9 | 38.8 | 66.8 | 54.4 | 62.1 | – |
+
+In the last five sets a decoder that prints several stations, as vail-cli does, is scored on the text nearest the reference; in brackets is
+what vail has if it must give a single text. \*: on a sample of the set. Nine of the nineteen were run on the test halves. The other ten,
+fldigi's receiver, ggmorse and multimon-ng among them, were far behind on the halves used for tuning.
+
+In 36 minutes of recordings without any Morse, vail-cli writes 136 characters of false text, deepcw 143, and the others 488 to 4167.
+
+What is not won:
+
+- **Two sets are level, not ahead:** telegrams (71 errors against morse_rs's 72) and the radio recordings (40 against picw's 39).
+- **cwformer's own set, if there may be one text only.** Up to three other signals are keyed beside the station that counts. vail reads that one as
+  well as cwformer does, but it cannot tell which one is meant, and cwformer was trained to.
+- **Word spaces** are left out of the table. With them counted, vail is level with picw on clips from the air (4.0 each) and a little behind cwformer.
+- **Closed programs** could not be run: CW Skimmer, MRP40, CwGet, Morse Expert. Nothing is claimed about them.
+- The two synthetic sets are of vail's own making, which favours it. The five sets of other authors are there to balance that.
+
+Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md).
+
 ## Features
 
 - **Weak-signal copy.** One search covers text, speed, timing and carrier at once, and follows the carrier's phase from
   mark to mark. At 18–30 WPM, 10 % CER is reached at −12.8 dB SNR in 2500 Hz and 25 % at −14.0 dB. That is 3 to 4 dB
   further down than the engine's older decoder, which works from powers alone and is still there for hosts that have no more.
   See [docs/joint-decoder.md](docs/joint-decoder.md) and [docs/weak-signal.md](docs/weak-signal.md).
-- **Measured against the others.** 19 other decoders were run on the same audio and scored by the same script. On test sets that were locked
-  until the end, vail made the fewest errors in the letters on weak signals (6.6 % against 22.3 % for the next best), on clips from
-  the air (1.8 % against 2.5 %), on contacts of two stations, and on the sets four other authors test their own decoders with. It is level with
-  the best on real telegrams and on a set of radio recordings. Not everything is won: one decoder is better on its own set at leaving
-  out interference that is keyed like Morse, vail puts too many spaces into hand keying, and closed programs such as CW Skimmer could not
-  be run. See [docs/versus.md](docs/versus.md).
 - **Multichannel.** Signals are found and tracked independently. Each channel has its own timing
   model and message, and the strongest decoding channel is selected automatically, or locked by pitch.
 - **Adaptive timing.** There is nothing to configure and no phase in which a speed is acquired: every reading of the signal
@@ -66,6 +105,7 @@ python3 tools/elemcheck.py [--snr -10,-12]                  # element errors aga
 python3 tools/closepair.py [--builds A,B]                   # two close stations, both scored
 python3 tools/telegrams.py DIR --fetch                      # real recorded telegrams against their text
 python3 tools/versus.py SET.jsonl --dec build,NAME ..       # head to head with other decoders (docs/versus.md)
+python3 tools/versus_chart.py                               # the chart above, from the table in docs/versus.md
 ./tools/bench.sh                                            # speed and memory
 ```
 
