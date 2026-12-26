@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define VAIL_VERSION       "0.2.0"   /* the engine's version; hosts built separately can ask with vail_version() */
+#define VAIL_VERSION       "1.0.0"   /* the engine's version; hosts built separately can ask with vail_version() */
 
 #define VAIL_N_BINS        128   /* Spectrum length */
 #define VAIL_HOP_SAMPLES   85    /* new samples per frame @ 8000 Hz */

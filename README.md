@@ -248,7 +248,8 @@ an earlier head-to-head comparison with a related decoder is in [docs/libmorsede
 
 The engine and vail-cli have separate version numbers, as MAJOR.MINOR.PATCH. The engine's is `VAIL_VERSION` in
 `src/vail.h`, and a host built separately can ask for it with `vail_version()`. `vail-cli --version` gives its own and that
-of the engine in it. While a major number is 0, a minor release may change the interface.
+of the engine in it. From 1.0.0 on, only a new major number changes the interface in a way that breaks what uses it: `vail.h` for
+the engine, the options and the JSON output for vail-cli.
 
 Binaries of vail-cli are on the [releases page](https://github.com/TheRealKamisama/vail-decoder/releases), tagged
 `vail-cli-vX.Y.Z`.

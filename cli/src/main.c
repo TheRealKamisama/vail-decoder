@@ -26,7 +26,7 @@
 #include <unistd.h>
 #endif
 
-#define VERSION       "0.1.0"
+#define VERSION       "1.0.0"
 #define FRAME_SECONDS (VAIL_HOP_SAMPLES / (double)VAIL_SAMPLE_RATE)
 #define KEYS_MS       20                     /* how often keys are looked at */
 #define DRAW_MS       200                    /* and the screen redrawn */
