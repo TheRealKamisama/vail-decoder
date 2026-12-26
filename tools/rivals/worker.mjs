@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// MorseDecode on a list of WAV files, fed as its own benchmark feeds it: 20 ms blocks, a snapshot every 120 ms, defaults.
+// MorseDecode on a list of WAV files, fed as its own benchmark feeds it: 20 ms blocks, a snapshot every 120 ms, defaults. A file
+// on which it fails gets an error instead of a text.
 import { createInterface } from "node:readline";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -19,14 +20,24 @@ function readWav(path) {
   return { rate, samples: Float32Array.from({ length: n }, (_, i) => data.readInt16LE(2 * i * channels) / 32768) };
 }
 
-for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-  if (!line.trim()) continue;
-  const { id, wav } = JSON.parse(line);
+function decode(wav) {
   const { rate, samples } = readWav(wav);
   const decoder = new CWDecoder(rate), block = Math.round(rate * 0.02);
   for (let i = 0; i < samples.length; i += block) {
     decoder.push(samples.subarray(i, i + block));
     if (i % (block * 6) === 0) decoder.snapshot();
   }
-  console.log(JSON.stringify({ id, text: decoder.finish().text }));
+  return decoder.finish().text;
+}
+
+for await (const line of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
+  if (!line.trim()) continue;
+  const { id, wav } = JSON.parse(line);
+  let answer;
+  try {
+    answer = { text: decode(wav) };
+  } catch (e) {
+    answer = { error: String(e) };
+  }
+  console.log(JSON.stringify({ id, ...answer }));
 }

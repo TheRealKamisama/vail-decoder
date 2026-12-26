@@ -5,7 +5,8 @@
   tools/rivals/home.py RIVALS OUT [--only NAME,..]      writes OUT/NAME-dev.jsonl and OUT/NAME-test.jsonl with their audio
 
 RIVALS holds the rivals' sources. Their code runs in containers without network access, and writes to OUT alone. The seeds of
-the test halves are those their authors report with, where they name any."""
+the test halves are those their authors report with, where they name any; how much of it is made, and where it differs from what
+they make, is in home_make.py."""
 import argparse
 import json
 import os
