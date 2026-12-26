@@ -22,5 +22,7 @@ docker build -q -t cw-rivals-exe -f "$here/exe.Dockerfile" "$here"
 run() {
     docker run --rm "$@" --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$rivals:/r:ro" -v "$here:/b:ro" -v "$out:/out" cw-rivals-exe bash /b/inside.sh
 }
-run -e STEPS="sherlock morse_rs modern_cw manta cw4i"
-run -e STEPS="ggmorse multimon morsedec x6x00 csdr skimmer fldigi" --network none
+bad=0
+run -e STEPS="sherlock morse_rs modern_cw manta cw4i" || bad=1
+run -e STEPS="ggmorse multimon morsedec x6x00 csdr skimmer fldigi" --network none || bad=1
+[ $bad = 0 ] || { echo "not everything was built" >&2; exit 1; }

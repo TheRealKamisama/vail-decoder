@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Run by build.sh in the container: builds STEPS from copies of the sources in /r, with the files in /b, into /out.
+# Run by build.sh in the container: builds STEPS from copies of the sources in /r, with the files in /b, into /out. It goes on after a
+# step that fails, and fails itself in the end.
 set -u
 export CARGO_HOME=/out/cargo CARGO_TERM_PROGRESS_WHEN=never
 mkdir -p /out/src /out/c /out/log
@@ -8,7 +9,7 @@ get() { rm -rf "/out/src/$1" && cp -r "/r/$1" "/out/src/$1" && cd "/out/src/$1";
 crate() { local name=$1; shift; get "$name" && rm -f rust-toolchain.toml && CARGO_TARGET_DIR=/out/$name cargo build --release "$@"; }
 
 sherlock() { crate SherlockMorse --locked --bin cwtool; }
-morse_rs() { crate morse-rs --locked -p morse-cli; }
+morse_rs() { crate morse-rs --locked -p morse-cli -p morse-synth; }     # morse-synth makes its set (tools/rivals/home_make.py)
 modern_cw() { crate modern-cw-decoder --locked -p cw-cli; }
 manta() { crate manta --locked -p manta-cli; }
 cw4i() {                                                       # it has a window only: a small program around its library
@@ -37,6 +38,9 @@ fldigi() {                                                     # its CW receiver
         sed -n '/^bool CW_table_changed/,$p' /r/fldigi/src/src/cw/morse.cxx > morse_body.inc && : > config.h &&
         g++ -O2 -w -I. -I/r/fldigi/src/src/include -o /out/c/fldigi-cw /b/fldigi_cw.cpp /r/fldigi/src/src/filters/filters.cxx
 }
+bad=0
 for s in $STEPS; do
-    if (set -e; "$s") > "/out/log/$s.log" 2>&1; then echo "$s: built"; else echo "$s: FAILED, see log/$s.log"; tail -n 5 "/out/log/$s.log"; fi
+    (set -e; "$s") > "/out/log/$s.log" 2>&1
+    if [ $? = 0 ]; then echo "$s: built"; else bad=1; echo "$s: FAILED, see log/$s.log"; tail -n 5 "/out/log/$s.log"; fi
 done
+exit $bad

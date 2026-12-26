@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """worker_exe.py NAME RIVALS_DIR: transcribes the WAVs named on stdin with a decoder that is a program of its own
 (tools/rivals/adapters.py). A skimmer that prints every signal it finds gives the list of their texts, and versus.py scores
-the one nearest the reference, so that it never loses for its choice of signal."""
+the one nearest the reference, so that it never loses for its choice of signal. A recording on which the program fails gets
+an error instead of a text: a crash is not silence."""
 import json
 import os
 import re
@@ -17,9 +18,14 @@ from scipy.signal import resample_poly
 BUILT = "_build"
 
 
+class Failed(Exception):
+    """a program that did not do its work: its name, its exit code and what it said"""
+
+
 def call(args, data=None, env=None):
-    p = subprocess.run(args, input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=600,
-                       env={**os.environ, **(env or {})})
+    p = subprocess.run(args, input=data, capture_output=True, timeout=600, env={**os.environ, **(env or {})})
+    if p.returncode:
+        raise Failed(os.path.basename(args[0]), p.returncode, p.stderr.decode("utf-8", "replace").strip()[-500:])
     return p.stdout.decode("utf-8", "replace")
 
 
@@ -41,7 +47,14 @@ def sherlock(root, wav):
 
 
 def morse_rs(root, wav):
+    """as its command is used without options: the text of one signal"""
     return call([f"{root}/{BUILT}/morse-rs/release/morse", "decode", wav])
+
+
+def morse_rs_all(root, wav):
+    """the text of every signal it finds"""
+    out = json.loads(call([f"{root}/{BUILT}/morse-rs/release/morse", "decode", "--channels", "all", "--json", wav]))
+    return [c["result"]["text"] for c in out if c["result"]["text"].strip()]
 
 
 def modern_cw(root, wav):
@@ -63,7 +76,9 @@ def cw4i(root, wav):
 
 def ggmorse(root, wav):
     m = re.search(r"Decoding:\s*(.*?)\s*\[\+\] Done", call([f"{root}/{BUILT}/c/ggmorse-from-file", wav]), re.S)
-    return m.group(1) if m else ""
+    if not m:
+        raise Failed("ggmorse-from-file", 0, "it did not come to its end")
+    return m.group(1)
 
 
 def multimon(root, wav):
@@ -126,9 +141,14 @@ def manta(root, wav):
     z = np.fft.ifft(s)
     with tempfile.NamedTemporaryFile(suffix=".wav") as t:
         wavfile.write(t.name, 12000, np.stack([z.real, z.imag], 1).astype("<f4"))
-        out = call([f"{root}/{BUILT}/manta/release/manta", "decode", t.name, "--center-freq-hz", "7000000", "--json"])
+        try:
+            out = call([f"{root}/{BUILT}/manta/release/manta", "decode", t.name, "--center-freq-hz", "7000000", "--json"])
+        except Failed as e:
+            if e.args[1] == 1 and e.args[2].startswith("error: no signal found"):    # that is how it says so; its own benchmark
+                return []                                                            # counts it as no text too
+            raise
     by = {}
-    for e in (json.loads(out)["events"] if out.startswith("{") else []):
+    for e in json.loads(out)["events"]:
         if e["event"] == "CharDecoded":
             by[e["trackId"]] = by.get(e["trackId"], "") + e["glyph"]
         elif e["event"] == "WordBoundary":
@@ -143,10 +163,10 @@ def main():
         if line.strip():
             item = json.loads(line)
             try:
-                text = decode(root, item["wav"])
-            except subprocess.TimeoutExpired:
-                text = ""
-            print(json.dumps({"id": item["id"], "text": text or ""}, ensure_ascii=False), flush=True)
+                answer = {"text": decode(root, item["wav"]) or ""}
+            except Exception as e:
+                answer = {"error": f"{type(e).__name__}: {e}"}
+            print(json.dumps({"id": item["id"], **answer}, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

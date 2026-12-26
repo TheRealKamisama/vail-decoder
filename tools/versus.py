@@ -11,9 +11,13 @@ adapter in tools/rivals/, which runs in a container without network access. Ever
 each file, gets no pitch, speed or text, and is given the whole file. One that prints several signals is scored on the text
 nearest the reference. Of a vail build it is the text of the signal chosen in the end; DIR:m scores what the screen of a host
 shows (vail_decode -m), and DIR:a, as for others that print several, the channel nearest the reference. Of vail-cli it is the
-nearest of one, two or three stations or all, their lines in the order of time; DIR:a also counts what it hides as not Morse. Transcripts are kept
-beside the manifest, in SET.d/NAME.jsonl, and are used again until --redo names the decoder; a build's are kept by the
-checksum of its vail_decode.
+nearest of one, two or three stations or all, their lines in the order of time; DIR:a also counts what it hides as not Morse.
+
+Transcripts are kept beside the manifest, in SET.d/NAME.jsonl, a build's by the checksum of its program. Each says of which
+recording and which version of the decoder it is, by their checksums, and is used again until one of them changes or --redo names
+the decoder. Those from before 27 December 2026 do not say it and are used as they are. The libraries in the containers do not count:
+after rebuilding those, use --redo. A decoder that fails on a recording has no transcript of it, and there is no result until it has:
+an error is not an empty text.
 
 Of a set whose texts are all empty, recordings without Morse, it is counted what each decoder prints: the symbols, how many a
 minute (from the key seconds), and in how many of the recordings; of several texts it is the longest.
@@ -22,12 +26,14 @@ A manifest's line with the key free is compared with the stretch of the text nea
 counted, because its reference is not all that was sent.
 
 CER is edits over reference characters, summed over the files, in keyed symbols: letters, digits and punctuation, a prosign
-counting as one, spaces left out. CER+sp also counts spaces between words. Case, runs of spaces and the notation of
-prosigns are not scored. "Files" is the share of files copied without an error in the letters.
+counting as one (but SOS, BK, CQ and DX as their letters), spaces left out. CER+sp also counts spaces between words, in the same
+text: which of several is the nearest is decided without them. Case, runs of spaces and the notation of prosigns are not scored.
+"Files" is the share of files copied without an error in the letters.
 
 --test sets the first decoder against each of the others: by how much the other's CER is higher, with the interval that holds
-95 % of 4000 resamplings of the recordings (the key cap: clips of one recording are not independent; without it, files), and
-in how many files each has fewer errors than the other."""
+95 % of 4000 resamplings, and in how many files each has fewer errors than the other. What belongs together is drawn together,
+because clips of one recording are not independent: the files with the same key group, or cap (the recording), or else each file."""
+import functools
 import json
 import os
 import random
@@ -87,10 +93,16 @@ def lev_free(a, b):
     return min(prev)
 
 
+def failed(item, out):
+    return {"id": item["id"], "error": f"exit {out.returncode}: {out.stderr.decode('utf-8', 'replace').strip()[-500:]}"}
+
+
 def run_vail(args):
     build, item = args
     build, _, mode = build.partition(":")
     out = subprocess.run([os.path.join(build, "vail_decode")] + ["-" + m for m in mode] + [item["wav"]], capture_output=True)
+    if out.returncode:
+        return failed(item, out)
     text = out.stdout.decode("utf-8", "replace").strip()
     if mode == "a":                                            # every channel's
         text = [line.split(":", 1)[1].strip() for line in text.splitlines() if ":" in line]
@@ -99,15 +111,20 @@ def run_vail(args):
     return {"id": item["id"], "text": text}
 
 
-def run_cli(args):
-    """vail-cli's lines, in the order of time: all of them, and those of each station alone and with one or two others, because
-    a sender may move and others answer. A station is what keeps to a frequency; of more than 8 those with the most text count"""
+def run_lines(args):
+    """vail-cli's lines as they are"""
     dec, item = args
     build, _, mode = dec.partition(":")
     out = subprocess.run([os.path.join(build, "vail-cli"), "--json", "-t", "1"] + ["-" + m for m in mode] + [item["wav"]], capture_output=True)
     if out.returncode:
-        raise SystemExit(f"{dec}: {item['wav']}: {out.stderr.decode('utf-8', 'replace')[-500:]}")
-    stations, lines = [], sorted((json.loads(x) for x in out.stdout.decode("utf-8", "replace").splitlines()), key=lambda r: r["time"])
+        return failed(item, out)
+    return {"id": item["id"], "text": [json.loads(x) for x in out.stdout.decode("utf-8", "replace").splitlines()]}
+
+
+def joined(lines):
+    """the texts of vail-cli's lines, in the order of time: all of them, and those of each station alone and with one or two others,
+    because a sender may move and others answer. A station is what keeps to a frequency; of more than 8 those with the most text count"""
+    stations, lines = [], sorted(lines, key=lambda r: r["time"])
     for r in lines:
         near = [s for s in stations if abs(s[0] - r["frequency"]) <= 25]
         if near:
@@ -116,8 +133,12 @@ def run_cli(args):
             stations.append([r["frequency"], [r]])
     stations = sorted((s[1] for s in stations), key=lambda s: -sum(len(r["text"]) for r in s))[:8]
     sets = [c for n in (1, 2, 3) for c in combinations(stations, n)] + [(lines,)]
-    texts = [" ".join(r["text"] for r in sorted((r for s in c for r in s), key=lambda r: r["time"])) for c in sets]
-    return {"id": item["id"], "text": sorted(set(texts))}
+    return sorted({" ".join(r["text"] for r in sorted((r for s in c for r in s), key=lambda r: r["time"])) for c in sets})
+
+
+def run_cli(args):
+    got = run_lines(args)
+    return got if "error" in got else {"id": got["id"], "text": joined(got["text"])}
 
 
 def key_of(dec):
@@ -129,31 +150,59 @@ def key_of(dec):
     return dec
 
 
-def transcripts(dec, items, store, jobs, redo, rivals):
-    """{id: text} of every item, decoding those not stored"""
-    path = os.path.join(store, key_of(dec) + ".jsonl")
-    have = {}
-    if os.path.exists(path) and not redo:
-        for line in open(path, encoding="utf-8"):
-            r = json.loads(line)
-            have[r["id"]] = r["text"]
-    todo = [i for i in items if i["id"] not in have]
+@functools.lru_cache(None)
+def sum_of(path):
+    with open(path, "rb") as f:
+        return "%08x" % zlib.crc32(f.read())
+
+
+def records(path):
+    """{id: line} of a file of transcripts"""
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return {r["id"]: r for r in map(json.loads, f)}
+
+
+def fits(r, item, by=""):
+    """whether the line r is a transcript of this recording, made by the decoder with the checksum by. An old line does not say"""
+    return r is not None and (not by or r.get("by", by) == by) and ("wav" not in r or r["wav"] == sum_of(item["wav"]))
+
+
+def transcripts(dec, items, store, jobs=4, redo=False, rivals="", run=None, name="", have=None):
+    """{id: text} of every item, decoding those that are not kept. run and name are for a kind of transcript of its own, have is what
+    there is of it if there is no file yet"""
+    path, build, by = os.path.join(store, key_of(dec) + name + ".jsonl"), dec.partition(":")[0], ""
+    if not os.path.isdir(build):
+        sys.path.insert(0, RIVALS)
+        import adapters
+        by = adapters.checksum(dec, rivals)
+    have = {} if redo else records(path) or have or {}
+    todo = [i for i in items if not fits(have.get(i["id"]), i, by)]
     if todo:
-        if os.path.isdir(dec.partition(":")[0]):
+        again = sum(i["id"] in have for i in todo)
+        if again:
+            print(f"{dec}: {again} transcripts are of another recording or version of the decoder and are made again", file=sys.stderr)
+        if os.path.isdir(build):
             with Pool(jobs) as pool:
-                run = run_vail if os.path.exists(os.path.join(dec.partition(":")[0], "vail_decode")) else run_cli
+                run = run or (run_vail if os.path.exists(os.path.join(build, "vail_decode")) else run_cli)
                 new = pool.map(run, [(dec, i) for i in todo], chunksize=max(1, min(8, len(todo) // (8 * jobs))))
         else:
-            sys.path.insert(0, RIVALS)
-            import adapters
             new = adapters.run(dec, todo, rivals, jobs)
-        for r in new:
-            have[r["id"]] = r["text"]
+        new = {r["id"]: r for r in new}
+        for i in todo:
+            have.pop(i["id"], None)
+            if "error" not in new[i["id"]]:
+                have[i["id"]] = {"id": i["id"], "text": new[i["id"]]["text"], "wav": sum_of(i["wav"]), **({"by": by} if by else {})}
         with open(path + ".tmp", "w", encoding="utf-8") as f:
-            for k, t in have.items():
-                f.write(json.dumps({"id": k, "text": t}, ensure_ascii=False) + "\n")
+            for r in have.values():
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
         os.replace(path + ".tmp", path)
-    return have
+        bad = [r for r in new.values() if "error" in r]
+        if bad:
+            raise SystemExit(f"{dec} failed on {len(bad)} of {len(todo)} recordings, on {bad[0]['id']} with: {bad[0]['error']}\n"
+                             "The other transcripts are kept. Run it again to try these again.")
+    return {i["id"]: have[i["id"]]["text"] for i in items}
 
 
 def load(manifest):
@@ -189,7 +238,7 @@ def against(items, a, b, times=4000):
     """how much higher b's CER is than a's: the difference, and the interval that holds 95 % of the resampled ones"""
     groups = {}
     for i, x, y in zip(items, a, b):
-        g = groups.setdefault(i.get("cap") or i["id"], [0, 0])
+        g = groups.setdefault(i.get("group") or i.get("cap") or i["id"], [0, 0])
         g[0] += y[0] - x[0]
         g[1] += x[1]
     groups, rng, diffs = list(groups.values()), random.Random(1), []
