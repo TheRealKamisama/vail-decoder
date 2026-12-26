@@ -13,11 +13,19 @@
 syn is made by cwgen: nine conditions x SNR, with speed (14 to 36 WPM), pitch (550 to 800 Hz) and text drawn for each file.
 SNR is key-down power over the noise power in 2500 Hz. The dev and test halves share no seed, sentence, name or place. qso is made from
 cwgen's keying too: four overs, two of each station, 0.3 to 2 s apart, one station 0 to 30 dB weaker than the other and up to
-20 Hz beside it, each at its own speed; the weaker one is at -4 to 6 dB, and the text is that of all overs. field is split
-by capture, so that no recording session is in both halves. The telegrams' halves are every other line of telegrams.tsv; their
-text is scored with free ends, as what was sent before and after it is not known. rf is cut from the audio that CWformer's own
-benchmark makes of three public I/Q recordings (benchmarks/local-carriers/rf-protocol.md in its repository). The WAVs for
-nomorse are named not-ID.wav, by their Freesound numbers (docs/engine-confidence.md)."""
+20 Hz beside it, each at its own speed; the weaker one is at -4 to 6 dB, and the text is that of all overs. Both are made anew
+each time, always the same.
+
+field is split by capture, so that no recording is in both halves. That is not quite the split of the corpus: it puts the eight
+captures of 29 November 2026 in one group, as they are of one day and contest, and here three of them are in dev and five in test.
+The key group has its groups, and the intervals of versus.py go by them. paired is made from 43 of the field clips, those with
+the ids in the key parent, 18 of them from field-dev; cap is the capture that the parent is from. The key snr of both is the
+corpus's own measure, in 250 Hz and not in 2500 Hz.
+
+The telegrams' halves are every other line of telegrams.tsv; their text is scored with free ends, as what was sent before and
+after it is not known. rf is cut from the audio that CWformer's own benchmark makes of three public I/Q recordings
+(benchmarks/local-carriers/rf-protocol.md in its repository); each of the three is a group. The WAVs for nomorse are named
+not-ID.wav, by their Freesound numbers (docs/engine-confidence.md)."""
 import array
 import json
 import math
@@ -116,8 +124,7 @@ def text(r, words, short):
 
 def make(args):
     exe, item, opts = args
-    if not os.path.exists(item["wav"]):
-        subprocess.run([exe, "-o", item["wav"], "-t", item["text"]] + opts, check=True)
+    subprocess.run([exe, "-o", item["wav"], "-t", item["text"]] + opts, check=True)
 
 
 def syn(out, exe):
@@ -152,8 +159,6 @@ def syn(out, exe):
 def mix(args):
     """one file of qso: the overs, each made by cwgen without noise, one after the other in the same white noise"""
     exe, item, overs, seed = args
-    if os.path.exists(item["wav"]):
-        return
     r, sigma, out, tmp = random.Random(seed), 0.008, [], item["wav"] + ".tmp"
     for words, wpm, hz, snr, pause in overs:
         subprocess.run([exe, "-o", tmp, "-t", words, "-w", str(wpm), "-f", str(hz), "-j", "0.04", "-l", "0", "-r",
@@ -225,11 +230,16 @@ def corpus(path, audio):
                     dur=band(d, [2, 3, 5, 10], ["<2s", "2-3s", "3-5s", "5-10s", "10s+"]))
 
 
+def capture(r):
+    return (r.get("channel") or {}).get("capture_file") or r["file"]
+
+
 def field(base, out):
     files = {h: open(os.path.join(out, f"field-{h}.jsonl"), "w") for h in ("dev", "test")}
     n = dict(dev=0, test=0)
     for r, c, item in corpus(os.path.join(base, "corpus.json"), os.path.join(base, "audio")):
-        item["cap"] = (r.get("channel") or {}).get("capture_file") or r["file"]
+        item["cap"] = capture(r)
+        item["group"] = (r.get("channel") or {}).get("split_group") or item["cap"]
         half = "dev" if any(item["cap"].startswith(p) for p in DEV_CAPTURES) else "test"
         files[half].write(json.dumps(item) + "\n")
         n[half] += 1
@@ -237,10 +247,11 @@ def field(base, out):
 
 
 def paired(base, out):
-    n = 0
+    n, captures = 0, {c["id"]: capture(r) for r in json.load(open(os.path.join(base, "corpus.json")))["recordings"] for c in r["clips"]}
     with open(os.path.join(out, "paired.jsonl"), "w") as f:
         for r, c, item in corpus(os.path.join(base, "synthetic", "corpus.json"), os.path.join(base, "synthetic", "audio")):
-            item["cond"] = r["derivation"]["transform"]
+            item["cond"], item["parent"] = r["derivation"]["transform"], r["derivation"]["parent_clip_id"]
+            item["cap"] = captures[item["parent"]]
             f.write(json.dumps(item) + "\n")
             n += 1
     print(n, "files")
@@ -278,7 +289,7 @@ def rf(base, audio, out):
         for c in cases:
             cut(os.path.join(audio, c["path"]), c["start"], c["end"], os.path.join(out, "rf", c["id"] + ".wav"))
             f.write(json.dumps(dict(id=c["id"], wav="rf/" + c["id"] + ".wav", text=c["text"], cap=c["path"],
-                                    cond=c["source"])) + "\n")
+                                    cond=c["source"], group=c["source"])) + "\n")
     print(len(cases), "files")
 
 

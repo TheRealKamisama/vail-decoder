@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Runs other CW decoders for tools/versus.py, each in a container without network access.
 
-A worker (worker.py, worker.mjs or a program that takes a WAV) reads JSON Lines {id, wav} on stdin and writes {id, text}.
-Every file gets a fresh decoder with the settings its authors ship for recordings, and no pitch, speed or text. The rivals'
+A worker (worker.py, worker.mjs or a program that takes a WAV) reads JSON Lines {id, wav} on stdin and writes {id, text}, or
+{id, error} for a file on which the decoder failed. Every file gets a fresh decoder with the settings its authors ship for recordings, and no pitch, speed or text. The rivals'
 sources and models are not part of this repository; docs/versus.md says where each comes from."""
+import ast
 import json
 import os
 import subprocess
 import tempfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,8 +26,56 @@ DECODERS = {
     "cw_decoder": (PY, ["python", "%H/worker.py", "cw_decoder", "%R"], 4),
     "picw": (PY, ["python", "%H/worker.py", "picw", "%R"], 4),
 }
-for _n in ("sherlock", "morse_rs", "modern_cw", "modern_cw_classic", "cw4i", "ggmorse", "multimon", "morsedec", "x6x00", "csdr_skimmer", "manta", "fldigi", "fldigi_18"):
+for _n in ("sherlock", "morse_rs", "morse_rs_all", "modern_cw", "modern_cw_classic", "cw4i", "ggmorse", "multimon", "morsedec", "x6x00", "csdr_skimmer", "manta", "fldigi", "fldigi_18"):
     DECODERS[_n] = (EXE, ["python3", "%H/worker_exe.py", _n, "%R"], 6)
+
+# the programs, sources and models that each consists of, in the directory with the rivals
+FILES = {
+    "morsedecode": ["MorseDecode/morse_decode/core"],
+    "deepcw": ["deepcw-engine/examples/python", "deepcw-engine/model.onnx", "deepcw-engine/model.onnx.json"],
+    "cwformer": ["dl/cwformer-v5/x"],
+    "morseformer": ["morseformer", "dl/morseformer"],
+    "deepfist": ["DeepFist/deepfist", "dl/deepfist/model.pt"],
+    "morsedesk": ["morsedesk/morsedesk"],
+    "cw_decoder": ["cw-decoder"],
+    "picw": ["pi-cw"],
+    "sherlock": ["_build/SherlockMorse/release/cwtool"],
+    "morse_rs": ["_build/morse-rs/release/morse"],
+    "morse_rs_all": ["_build/morse-rs/release/morse"],
+    "modern_cw": ["_build/modern-cw-decoder/release/cw-cli", "dl/modern-cw"],
+    "modern_cw_classic": ["_build/modern-cw-decoder/release/cw-cli"],
+    "cw4i": ["_build/cw4i/release/examples/wav"],
+    "ggmorse": ["_build/c/ggmorse-from-file"],
+    "multimon": ["_build/c/multimon-ng"],
+    "morsedec": ["_build/c/morsedec"],
+    "x6x00": ["_build/c/cwdecode"],
+    "csdr_skimmer": ["_build/c/csdr-cwskimmer", "_build/c/csdr-inst/lib"],
+    "manta": ["_build/manta/release/manta"],
+    "fldigi": ["_build/c/fldigi-cw"],
+    "fldigi_18": ["_build/c/fldigi-cw"],
+}
+
+
+def checksum(name, rivals):
+    """of a decoder: how it is run here and the files it consists of, but not the libraries of the container. Empty if they are not
+    there, or there is no such decoder"""
+    paths = [os.path.join(rivals, f) for f in FILES.get(name, [])]
+    if not paths or not all(map(os.path.exists, paths)):
+        return ""
+    image, command, _ = DECODERS[name]
+    with open(next(c for c in command if c.startswith("%H")).replace("%H", HERE), encoding="utf-8") as f:
+        code = f.read()
+    if command[1].endswith(".py"):                             # of a worker for several, its own function and what they share
+        code = "".join(ast.get_source_segment(code, n) for n in ast.parse(code).body
+                       if getattr(n, "name", None) not in DECODERS or name.startswith(n.name))
+    crc = zlib.crc32(repr((image, command, code)).encode())
+    for path in paths:
+        found = [path] if os.path.isfile(path) else [os.path.join(d, f) for d, _, names in os.walk(path) for f in names]
+        for f in sorted(os.path.relpath(f, rivals) for f in found):
+            if not any(part.startswith(".") or part == "__pycache__" for part in f.split(os.sep)):
+                with open(os.path.join(rivals, f), "rb") as b:
+                    crc = zlib.crc32(b.read(), zlib.crc32(f.encode(), crc))
+    return "%08x" % crc
 
 
 def shard(name, items, rivals):

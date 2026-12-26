@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""worker.py NAME RIVALS_DIR: transcribes the WAVs named on stdin with a Python decoder (tools/rivals/adapters.py)."""
+"""worker.py NAME RIVALS_DIR: transcribes the WAVs named on stdin with a Python decoder (tools/rivals/adapters.py). A recording
+on which the decoder fails gets an error instead of a text."""
 import contextlib
 import io
 import json
@@ -54,7 +55,8 @@ def cwformer(root):
 
 def morseformer(root):
     """scripts/decode_audio.py with the "prose" preset, the one for files. It has to be told the pitch: tone() below, which is
-    ours, gives it the bin whose power swings most"""
+    ours, gives it the bin between 400 and 1000 Hz whose power swings most. Some of picw's test files are keyed outside that
+    (docs/versus.md, Where a program had to be adapted)"""
     sys.path.insert(0, f"{root}/morseformer")
     import torch
     torch.set_num_threads(1)
@@ -88,7 +90,7 @@ def morseformer(root):
             if line.startswith("RNN-T: "):
                 import ast
                 return ast.literal_eval(line[7:])
-        return ""
+        raise RuntimeError("it printed no text line")
     return decode
 
 
@@ -127,7 +129,11 @@ def main():
     for line in sys.stdin:
         if line.strip():
             item = json.loads(line)
-            print(json.dumps({"id": item["id"], "text": decode(item["wav"]) or ""}, ensure_ascii=False), flush=True)
+            try:
+                answer = {"text": decode(item["wav"]) or ""}
+            except Exception as e:
+                answer = {"error": f"{type(e).__name__}: {e}"}
+            print(json.dumps({"id": item["id"], **answer}, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

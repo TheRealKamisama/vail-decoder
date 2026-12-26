@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The part of home.py that runs in a container: home_make.py NAME RIVALS OUT."""
+"""The part of home.py that runs in a container: home_make.py NAME RIVALS OUT. The generators are as their authors have them. Two of
+the test halves are not all that the authors make with them: picw's is the first 42 of its 150 ordinary recordings and the first
+18 of its 100 fast ones; morseformer's has the author's first seed for all seven strengths, where the author has one for each, so
+that the same 40 texts and hands come back at every strength."""
 import json
 import os
 import subprocess
