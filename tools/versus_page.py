@@ -31,7 +31,7 @@ HOME = [("home/picw-test", "picw's own", "picw"), ("home/morsedecode-test", "mor
         ("home/cwformer-test", "cwformer's own", "cwformer"), ("home/cwformer_exact-test", "cwformer's, mended", "cwformer, exact")]
 RIVALS = ["cwformer", "deepcw", "picw", "morse_rs", "morsedecode", "modern_cw", "modern_cw_classic", "morsedesk", "morsedec", "sherlock",
           "morseformer", "cw_decoder", "ggmorse", "deepfist", "fldigi", "fldigi_18", "x6x00", "cw4i", "manta", "csdr_skimmer", "multimon"]
-NAMES = {"modern_cw_classic": "modern_cw, classic", "fldigi_18": "fldigi at 18 WPM", "old": "old vail"}
+NAMES = {"morsedec": "libmorsedec", "modern_cw_classic": "modern_cw, classic", "fldigi_18": "fldigi at 18 WPM", "old": "old vail"}
 COND = {"hand": "hand keying", "fist": "an uneven hand", "qsb": "fading", "rx": "a receiver's filter", "qrm": "another station beside it", "qrn": "static crashes",
         "drift": "drifting pitch", "short": "a short call"}
 SAMPLES = (800, 400, 300, 240, 200, 150, 120, 110, 100, 60)

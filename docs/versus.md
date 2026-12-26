@@ -39,7 +39,7 @@ On the locked test halves, in errors per 100 characters:
 | sherlock | NR5P/SherlockMorse (b0c7f18) | a skimmer for the receiver's audio |
 | cw_decoder | thunder719x/cw-decoder (37dd24c) | DSP rules and a CTC network |
 | cw4i | nextzlog/cw4i (e6d1547) | every station in the audio band at once |
-| morsedec | goodspeed34/libmorsedec (e2152c8) | several carriers, duration models and a word grammar |
+| libmorsedec | goodspeed34/libmorsedec (e2152c8) | several carriers, duration models and a word grammar (`morsedec` in `versus.py`) |
 | ggmorse | ggerganov/ggmorse (7b4822a) | |
 | fldigi | the CW receiver of fldigi, from Debian's source | matched filter and best-match decoding |
 | manta | HagaleTechnologies/manta (1bd1fc9) | a wideband I/Q skimmer |
@@ -125,7 +125,7 @@ the [dev halves](#dev-halves).
 | modern_cw | 22.26 | 3.17 | – | – | – | – |
 | modern_cw, classic | 75.24 | 12.25 | 73.32 | 95.98 | 48.17 | 76.81 |
 | morsedesk | 27.36 | – | – | – | – | – |
-| morsedec | 32.48 | 1.34 | 17.29 | 61.10 | 51.33 | 15.29 |
+| libmorsedec | 32.48 | 1.34 | 17.29 | 61.10 | 51.33 | 15.29 |
 | sherlock | 43.40 | 10.14 | 10.11 | 39.40 | 17.80 | 27.92 |
 | morseformer | – | – | – | – | 14.81 | – |
 | ggmorse | 62.21 | 6.71 | 19.25 | 66.14 | 30.70 | 19.50 |
@@ -158,7 +158,7 @@ because many of their stations are outside the band that one engine hears. It pr
 | morse_rs | 18.30 | 35.27 | 19.14 | 19.29 | 54.45 | – |
 | morsedecode | 66.44 | 11.97 | 22.49 | 33.19 | 62.11 | – |
 | modern_cw, classic | 85.86 | 70.84 | 59.96 | 58.51 | 51.66 | 50.01 |
-| morsedec | 56.88 | 37.71 | 44.55 | 54.24 | 81.13 | 82.59 |
+| libmorsedec | 56.88 | 37.71 | 44.55 | 54.24 | 81.13 | 82.59 |
 | sherlock | 16.53 | 33.55 | 26.41 | 19.51 | 45.36 | 39.54 |
 | morseformer | – | – | 32.33 | – | – | – |
 | ggmorse | 49.92 | 52.14 | 36.56 | 54.66 | 82.13 | 81.69 |
@@ -214,7 +214,7 @@ sets vail is scored on the nearest text.
 | modern_cw | 464 : 12 | 119 : 0 | – | – | – | – | – | – | – | – | – | – |
 | modern_cw, classic | 549 : 2 | 120 : 0 | 4182 : 10 | 453 : 35 | 7 : 0 | 312 : 2 | 310 : 0 | 224 : 0 | 279 : 0 | 227 : 1 | 181 : 11 | 189 : 5 |
 | morsedesk | 427 : 7 | – | – | – | – | – | – | – | – | – | – | – |
-| morsedec | 397 : 3 | 44 : 0 | 1733 : 69 | 313 : 31 | 7 : 0 | 94 : 8 | 251 : 0 | 151 : 1 | 278 : 1 | 181 : 3 | 188 : 7 | 187 : 2 |
+| libmorsedec | 397 : 3 | 44 : 0 | 1733 : 69 | 313 : 31 | 7 : 0 | 94 : 8 | 251 : 0 | 151 : 1 | 278 : 1 | 181 : 3 | 188 : 7 | 187 : 2 |
 | sherlock | 393 : 5 | 97 : 0 | 962 : 91 | 216 : 80 | 6 : 0 | 195 : 4 | 83 : 6 | 143 : 2 | 93 : 0 | 93 : 21 | 161 : 25 | 165 : 15 |
 | morseformer | – | – | – | – | 7 : 0 | – | – | – | 203 : 0 | – | – | – |
 | ggmorse | 534 : 1 | 112 : 0 | 2276 : 63 | 393 : 31 | 7 : 0 | 177 : 8 | 202 : 1 | 170 : 1 | 156 : 0 | 204 : 3 | 190 : 9 | 193 : 5 |
@@ -252,7 +252,7 @@ too many and 2.7 % are missing; picw has 1.7 % and 4.1 %.
 | modern_cw | 5.5 | 6.7 | 7.7 | 9.0 | 14.3 | 22.3 | 45.2 | 68.7 |
 | morsedesk | 2.1 | 3.7 | 8.4 | 8.9 | 15.9 | 37.0 | 55.6 | 88.7 |
 | cwformer | 1.2 | 2.9 | 5.1 | 7.9 | 18.0 | 42.2 | 79.8 | 95.4 |
-| morsedec | 4.4 | 5.6 | 10.8 | 18.7 | 24.9 | 33.7 | 72.2 | 91.0 |
+| libmorsedec | 4.4 | 5.6 | 10.8 | 18.7 | 24.9 | 33.7 | 72.2 | 91.0 |
 | deepcw | 2.8 | 5.5 | 7.9 | 12.5 | 33.0 | 70.2 | 83.4 | 91.5 |
 | morse_rs | 1.4 | 2.6 | 6.9 | 12.3 | 30.7 | 56.7 | 109.7 | 100.0 |
 | morsedecode | 9.6 | 11.6 | 18.9 | 33.6 | 40.1 | 51.3 | 73.7 | 89.2 |
@@ -273,7 +273,7 @@ too many and 2.7 % are missing; picw has 1.7 % and 4.1 %.
 | morseformer | 45.07\* | 55.70 | 13.27 | 16.21 | 84.00 | 48.79 | 29.64 | 70.14 | 70.87 | – |
 | modern_cw | 66.39\* | 22.06 | 2.69 | 24.95 | – | – | – | – | – | – |
 | morsedesk | 9.85\* | 27.61 | 7.51 | 52.76 | – | – | – | – | – | – |
-| morsedec | 11.48\* | 31.47 | 1.15 | 36.00 | – | – | – | – | – | – |
+| libmorsedec | 11.48\* | 31.47 | 1.15 | 36.00 | – | – | – | – | – | – |
 | sherlock | 6.96 | 41.95 | 9.48 | 18.97 | – | – | – | – | – | – |
 | cw_decoder | 22.81\* | 27.13 | 33.09 | 24.49 | – | – | – | – | – | – |
 | cw4i | 37.40\* | 45.27 | 32.65 | 49.72 | – | – | – | – | – | – |
@@ -304,7 +304,7 @@ used; the engine alone (`vail_decode`) shows its best channel whatever it scores
 | cw_decoder | 615 | 17.0 | 16 |
 | cwformer | 653 | 18.0 | 23 |
 | modern_cw | 744 | 20.6 | 25 |
-| morsedec | 745 | 20.6 | 21 |
+| libmorsedec | 745 | 20.6 | 21 |
 | morseformer | 760 | 21.0 | 26 |
 | old vail_decode | 850 | 23.5 | 23 |
 | fldigi | 1001 | 27.7 | 26 |

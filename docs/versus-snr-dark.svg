@@ -36,7 +36,7 @@
 <text x="700.0" y="128.4" font-size="13" fill="#9c9c9c">deepcw</text>
 <path d="M56.0 372.0L311.0 368.7L413.0 354.5L464.0 332.9L515.0 316.0L566.0 291.9L617.0 186.7L668.0 135.4" fill="none" stroke="#6b6b6b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M674 135.4L688 139.9H695" fill="none" stroke="#6b6b6b"/>
-<text x="700.0" y="144.4" font-size="13" fill="#9c9c9c">morsedec</text>
+<text x="700.0" y="144.4" font-size="13" fill="#9c9c9c">libmorsedec</text>
 <path d="M56.0 357.8L311.0 352.3L413.0 332.4L464.0 292.2L515.0 274.4L566.0 243.8L617.0 182.6L668.0 140.3" fill="none" stroke="#6b6b6b" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M674 140.3L688 155.9H695" fill="none" stroke="#6b6b6b"/>
 <text x="700.0" y="160.4" font-size="13" fill="#9c9c9c">morsedecode</text>
