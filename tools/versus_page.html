@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later. docs/versus.html is written by tools/versus_page.py from tools/versus_page.html: edit that. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Vail against every decoder</title>
+<meta name="claude:search" content="A comparison of the Morse decoder vail with nineteen other CW decoders on the same recordings: a scoreboard of error rates, a one-on-one view for each rival, a chart by signal strength, and a browser of marked-up copies that shows what each decoder got wrong. A benchmark report with a cobalt blue head and a paper tape.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Spline+Sans+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111216);--ink:light-dark(#14151a,#ededf0);--soft:light-dark(#5b5d68,#a3a5b1);--line:light-dark(#dcdde3,#30323b);
+--panel:light-dark(#f3f3f5,#1a1c22);--cobalt:light-dark(#1539d1,#122a96);--vail:light-dark(#1539d1,#6580ee);--bad:light-dark(#d3122e,#e8455a);--mute:light-dark(#b9bbc6,#565966);--paper:#fbf8ef;--paperink:#17150f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(32px,4.5vw,68px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.in{max-width:1240px;margin-inline:auto}
+h1,h2{font-weight:800;font-stretch:112%;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.6vw,52px);max-width:19ch}h2{font-size:clamp(26px,3vw,36px)}h3{font-size:18px;margin:0 0 6px}
+p{margin:12px 0 0;max-width:68ch}a{color:var(--vail)}
+.head{background:var(--cobalt);color:#fff;margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + clamp(32px,4.5vw,60px));padding-bottom:0}
+.lead{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px 56px;align-items:end}
+.head p{font-size:18px}.head a{color:#fff}
+.score{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 16px;margin:0;align-items:baseline}
+.score dt{font-size:44px;font-weight:800;line-height:1;text-align:right;font-variant-numeric:tabular-nums}.score dd{margin:0;line-height:1.35}
+.tape{background:var(--paper);color:var(--paperink);margin-top:clamp(24px,3vw,40px);padding:18px clamp(16px,2vw,28px) 20px;border-radius:3px 3px 0 0}
+.tape .cap{color:#5d584a;margin:0 0 10px;font-size:15px;max-width:none}
+.keys{display:flex;flex-wrap:wrap;row-gap:12px;font:600 15px/1 "Spline Sans Mono",monospace;margin-bottom:14px}
+.keys span{display:inline-flex;flex-direction:column;align-items:center;gap:7px;padding-right:7px}.keys .sp{width:11px;padding:0}.keys svg{display:block;fill:currentColor}
+.copy{display:grid;grid-template-columns:11.5em minmax(0,1fr) auto;gap:3px 14px;padding:7px 0;border-top:1px solid var(--line);align-items:baseline}
+.tape .copy{border-color:#ddd7c5}
+.copy b{font-weight:600}.copy.v b{color:var(--vail)}.tape .copy.v b{color:#1539d1}
+.copy .n{color:var(--soft);font-size:14px;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.tape .n{color:#5d584a}
+.txt{font:15px/1.6 "Spline Sans Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.txt u{text-decoration:none;background:light-dark(#ffd3d8,#6b1a26);color:light-dark(#8d0a1e,#ffd9dd);border-radius:2px}
+.txt s{color:var(--bad);opacity:.75;text-decoration-thickness:2px}.txt i{font-style:normal;color:var(--mute)}.txt em{font-style:normal;text-decoration:overline}
+.tape .txt u{background:#ffd3d8;color:#8d0a1e}.tape .txt s{color:#d3122e}
+.key{color:var(--soft);font-size:14px;margin-top:10px}.tape .key{color:#5d584a;font-size:14px;max-width:none}
+.bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:20px 0 14px}
+button,select{font:inherit;color:var(--ink);background:var(--bg);border:1.5px solid var(--line);border-radius:4px;min-height:44px;padding:0 14px;max-width:100%}
+button{cursor:pointer}button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:is(button,select,a,summary,[tabindex]):focus-visible{outline:3px solid var(--vail);outline-offset:2px}
+.scroll{overflow-x:auto}
+table{border-collapse:separate;border-spacing:2px;font-variant-numeric:tabular-nums;font-size:15px}
+.heat{width:100%;min-width:1020px}
+.heat th{font-weight:600;text-align:right;vertical-align:bottom;padding:4px 8px;font-size:14px;line-height:1.2}
+.heat th:first-child{text-align:left;position:sticky;left:0;background:var(--bg);min-width:9.5em;white-space:nowrap}
+.heat tbody th{vertical-align:middle}.heat td{text-align:right;padding:6px 8px;border-radius:2px}.heat .v th{color:var(--vail)}.heat .best{font-weight:800;box-shadow:inset 0 0 0 2px var(--ink)}
+.heat tbody tr:not(.v){cursor:pointer}.heat tbody tr.on th{text-decoration:underline;text-decoration-thickness:2px}
+.is{border-spacing:0;width:100%}.is th,.is td{text-align:left;padding:9px 20px 9px 0;border-top:1px solid var(--line);vertical-align:top}.is .num{text-align:right;padding-right:0;white-space:nowrap}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px 56px;align-items:start}
+.duel{display:grid;grid-template-columns:13em minmax(0,1fr) 9.5em;gap:9px 16px;align-items:center;margin-top:8px}
+.duel .r{text-align:right;font-variant-numeric:tabular-nums;font-size:15px}.stack3{display:flex;gap:2px;height:22px}.stack3 span{border-radius:2px;min-width:0}
+.row{display:contents}.sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.lgd{display:flex;flex-wrap:wrap;gap:4px 20px;font-size:14px;color:var(--soft)}
+.sure{display:grid;grid-template-columns:13em minmax(0,1fr) 16.5em;gap:0 16px;align-items:center;margin-top:16px}
+.sure .ax{position:relative;height:34px;border-left:0;background:linear-gradient(var(--ink),var(--ink)) 50% 0/1.5px 100% no-repeat}
+.sure .ax i{position:absolute;top:16px;height:2px;background:var(--c)}.sure .ax b{position:absolute;top:10px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:var(--c);border:2px solid var(--bg)}
+.sure small{color:var(--soft);font-size:14px;line-height:1.3}
+#chart{width:100%;height:430px;display:block;touch-action:pan-y}#chart text{fill:var(--soft);font-size:13px}#chart .vt{fill:var(--ink);font-weight:700}
+.tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:4px;font-size:14px;line-height:1.35;z-index:5;max-width:260px}
+.rows{display:grid;grid-template-columns:10em minmax(0,1fr);gap:7px 14px;align-items:center;margin-top:16px;font-size:15px}
+.rows div{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}.rows div span{height:16px;border-radius:0 4px 4px 0;background:var(--mute);flex:none}
+.alt{background:var(--panel)}.alt button,.alt select{background:var(--bg)}
+.list{padding-left:1.1em;margin:14px 0 0}.list li{margin-bottom:10px;max-width:66ch}
+.small{color:var(--soft);font-size:15px}details{margin-top:14px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--vail)}
+@media(max-width:820px){.lead,.two{grid-template-columns:minmax(0,1fr)}.duel,.sure{grid-template-columns:minmax(0,1fr)}.sure{gap:4px}.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;align-items:baseline}.row>:nth-child(2){grid-column:1/-1;grid-row:2}.sure .row>:last-child{text-align:right}.copy{grid-template-columns:minmax(0,1fr) auto}.copy .txt{grid-column:1/-1;grid-row:2}}
+@media(max-width:600px){.is thead{display:none}.is tr{display:block;border-top:1px solid var(--line);padding:8px 0}.is th,.is td,.is .num{display:block;border:0;padding:1px 0;text-align:left}.heat{font-size:13px}.score dt{font-size:36px}}
+</style>
+</head>
+<body>
+<header class="band head"><div class="in">
+<div class="lead">
+<div><h1>The best Morse decoder of the 20 we could run</h1>
+<p>Vail and 19 other decoders copied the same recordings, with no hint of pitch, speed or text. Vail made the fewest errors overall, and by far the fewest on weak signals. Whether it is the best on the planet is still open: CW Skimmer, MRP40, CwGet and Morse Expert are closed programs that were not run.</p></div>
+<dl class="score" id="score"></dl>
+</div>
+<div class="tape" id="tape"></div>
+</div></header>
+
+<main>
+<section class="band" id="scoreboard"><div class="in">
+<h2>Vail has the lowest error rate almost everywhere</h2>
+<p id="boardnote">Errors per 100 characters on the test halves, which vail was not tuned on. The lowest of each column is framed. Choose a decoder to set it against vail below.</p>
+<div class="bar" role="group" aria-label="What to count"><button id="m-cer" data-m="cer" aria-pressed="true">Letters</button><button id="m-sp" data-m="sp" aria-pressed="false">Letters and word spaces</button><button id="m-ok" data-m="ok" aria-pressed="false">Recordings without an error, %</button></div>
+<div class="scroll"><table class="heat" id="heat"></table></div>
+<p class="small">* on a fixed random sample of the set. † this decoder has read only the other half, the one vail was tuned on. – no result. "Average" weighs the 11 sets equally. The last five sets were made by the authors of other decoders. There, a decoder that prints several stations is scored on the text nearest to what was sent; "vail, one text" is what vail has if it must choose one station by itself.</p>
+</div></section>
+
+<section class="band alt" id="duel"><div class="in">
+<h2>One on one</h2>
+<div class="bar"><label for="rival">Vail against</label><select id="rival"></select></div>
+<div class="lgd"><span><i class="sw" style="background:var(--vail)"></i>vail has fewer errors</span><span><i class="sw" style="background:var(--mute)"></i>the same number</span><span><i class="sw" style="background:var(--bad)"></i><span id="rname"></span> has fewer errors</span></div>
+<div class="duel" id="bars"></div>
+<p class="small">Each bar is all recordings of the set that both have read. On the right: errors per 100 characters, vail's first.</p>
+</div></section>
+
+<section class="band" id="weak"><div class="in">
+<h2>The gap opens as the signal fades</h2>
+<p>At −10 dB vail gets 5 characters in 100 wrong and the next best decoder 22. At −14 dB it is 29 against 69. The decoder chosen above is drawn in red.</p>
+<svg id="chart" role="img" aria-label="Errors per 100 characters against signal strength for every decoder"></svg>
+<p class="small">Synthetic test half: 576 recordings at 14 to 36 WPM with fading, noise, drift, uneven hands and other stations. Signal strength is key-down power over the noise in 2500 Hz. These recordings are of vail's own making, which favours it.</p>
+<details><summary>The numbers as a table</summary><div class="scroll"><table class="heat" id="snrtable"></table></div></details>
+</div></section>
+
+<section class="band alt" id="sure"><div class="in">
+<h2>How sure each win is</h2>
+<p>How many more errors per 100 characters the best rival makes than vail. The line is the range that holds 95 % of 4000 resamplings: where it crosses the middle, the two are level.</p>
+<div class="sure" id="forest"></div>
+<div class="lgd" style="margin-top:14px"><span><i class="sw" style="background:var(--vail)"></i>vail ahead</span><span><i class="sw" style="background:var(--mute)"></i>level</span><span><i class="sw" style="background:var(--bad)"></i>vail behind</span></div>
+</div></section>
+
+<section class="band" id="diffs"><div class="in">
+<h2>What each decoder wrote</h2>
+<p>The copies themselves, marked against what was sent. Eight recordings of each set were drawn at random, and up to four more are the ones where vail loses the most to a rival.</p>
+<div class="bar"><label for="set">Set</label><select id="set"></select><button id="prev" aria-label="Previous recording">Previous</button><button id="next" aria-label="Next recording">Next</button><span id="where" class="small"></span></div>
+<div id="copies"></div>
+<p class="key"><span class="txt"><u>X</u></span> wrong or added &nbsp; <span class="txt"><s>X</s></span> missed &nbsp; <span class="txt"><i>X</i></span> before or after the text that is scored &nbsp; <span class="txt"><em>SK</em></span> a prosign. Word spaces are shown as each decoder set them and are not marked.</p>
+</div></section>
+
+<section class="band" id="what"><div class="in">
+<h2>What each decoder is</h2>
+<p>The rivals that come closest on average, cwformer and deepcw, are neural networks. Vail is not: it is one search over text, timing and carrier phase with a language model, in plain C, small enough for firmware (at most 1.5 MB with two stations in the passband).</p>
+<div class="scroll"><table class="is stack" id="about"></table></div>
+</div></section>
+
+<section class="band alt" id="limits"><div class="in two">
+<div><h2>What vail does not win</h2>
+<ul class="list">
+<li><b>Two sets are level.</b> On the real telegrams vail makes 71 errors and morse_rs 72. On CWformer's radio test it is 40 against picw's 39.</li>
+<li><b>Choosing one station.</b> cwformer's own set keys up to three other signals beside the one that counts. Vail reads that one as well as cwformer does (18.1 against 18.9), but if it has to give a single text it has 31.7, because it cannot tell which one is meant. The same choice makes most of its errors on the air recordings made worse: 20.3 with one text, 6.1 when all the stations it hears are printed.</li>
+<li><b>Word spaces off the air.</b> With them counted, vail is level with picw (4.0 each) and behind cwformer (4.0 against 3.4 on the same 800 clips). It writes a space where a hand pauses inside a word: <span class="txt">WA6 MOW</span>.</li>
+<li><b>Short, faint calls in vail-cli.</b> By default it hides what does not score as Morse, and that costs it real text on very short clips: 11.7 against 4.0 on the radio test.</li>
+</ul>
+</div>
+<div><h2>What it writes when there is no Morse</h2>
+<p>Characters of false text in 36 minutes of data modes, speech, music and static. These recordings were also used to set vail-cli's threshold, so its own figure is a favourable one.</p>
+<div class="rows" id="false"></div></div>
+</div></section>
+
+<section class="band" id="method"><div class="in two">
+<div><h2>Not run, so not beaten</h2>
+<ul class="list">
+<li><b>CW Skimmer, MRP40 and CwGet</b> are closed programs for Windows, and <b>Morse Expert</b> is one for Android. CW Skimmer is the one that most operators measure others by. Until it copies these recordings, nobody can call vail the best on the planet.</li>
+<li><b>ag1le/cwdecoder</b> and <b>cwvista</b> were found on 26 December 2026, after the survey. They have not been run yet.</li>
+<li><b>MorseNet</b> publishes no weights, and <b>MorseAngel</b> and <b>RSCW</b> have to be told the speed.</li>
+<li>Several newer apps run on engines that are in the table, such as DeepCW and libmorsedec. Many small hobby projects on GitHub were not tried.</li>
+</ul></div>
+<div><h2>How it was measured</h2>
+<ul class="list">
+<li>Every decoder got the same files and started afresh on each, in a container without network access. <b>fldigi</b> and <b>morseformer</b> have to be tuned by hand, so they were given the pitch.</li>
+<li>One script scored them all: edits over characters sent, with a prosign counting as one character.</li>
+<li>Vail was tuned on other halves of these sets. Its test halves were scored once, with the finished decoder.</li>
+<li>The released version 1.0.0 was run on the test files again on 26 December 2026. Its text is the same as that of the version that was scored, in every file.</li>
+<li>Vail and its harness are by the same author. The scripts, versions and commands are public, so anybody can repeat it: <a href="https://github.com/TheRealKamisama/vail-decoder/blob/main/docs/versus.md">the full write-up on GitHub</a>.</li>
+</ul></div>
+</div></section>
+</main>
+<div class="tip" id="tip" hidden></div>
+<script type="application/json" id="data">/*DATA*/null</script>
+<script>{
+const D=JSON.parse(document.getElementById('data').textContent),$=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const name=d=>d==='vail_one'?'vail, one text':D.names[d]||d;
+const sets=D.sets.filter(s=>s.id!=='cwformer_exact_home'),rivals=D.rivals;
+const PRO={'\u0001':'SK','\u0002':'KN','\u0003':'AS','\u0004':'SN','\u0005':'HH','\u0006':'KA'};
+const show=c=>PRO[c]?`<em>${PRO[c]}</em>`:esc(c),f1=x=>x.toFixed(x>0&&x<.095?2:1),sign=x=>(x<0?'−':'+')+Math.abs(x).toFixed(1);
+const vkey=s=>s.home?'vail_one':'vail';
+
+// ---- copies against what was sent, aligned as they are scored: without the spaces
+function diff(ref,got,loose){
+  const a=[...ref].filter(c=>c!==' '),b=[],gap=[];
+  for(const c of got){if(c===' ')gap[b.length]=1;else b.push(c)}
+  const n=a.length,m=b.length,w=m+1,t=new Int32Array((n+1)*w);
+  for(let j=0;j<=m;j++)t[j]=loose?0:j;
+  for(let i=1;i<=n;i++){t[i*w]=i;for(let j=1;j<=m;j++)t[i*w+j]=Math.min(t[(i-1)*w+j-1]+(a[i-1]!==b[j-1]),t[(i-1)*w+j]+1,t[i*w+j-1]+1)}
+  let j=m,i=n;if(loose)for(let k=m;k>=0;k--)if(t[n*w+k]<t[n*w+j])j=k;
+  const out=[],end=j;
+  while(i>0||(j>0&&!loose)){const v=t[i*w+j];
+    if(i&&j&&v===t[(i-1)*w+j-1]+(a[i-1]!==b[j-1])){out.push([a[i-1]===b[j-1]?'':'u',--j]);i--}
+    else if(i&&v===t[(i-1)*w+j]+1)out.push(['s',a[--i]]);
+    else out.push(['u',--j])}
+  out.reverse();let h='',cut=(x,y)=>b.slice(x,y).map((c,k)=>(gap[x+k]?' ':'')+show(c)).join('');
+  if(j>0)h+=`<i>${j>50?'… ':''}${cut(Math.max(0,j-50),j)}</i>`;
+  for(const [k,v] of out)h+=k==='s'?`<s>${show(v)}</s>`:(gap[v]&&h?' ':'')+(k?`<u>${show(b[v])}</u>`:show(b[v]));
+  if(end<m)h+=`<i>${cut(end,Math.min(m,end+50))}${m-end>50?' …':''}</i>`;
+  return h.trim()||'<i>(nothing)</i>'}
+const len=r=>[...r].filter(c=>c!==' ').length;
+const copy=(d,g,ref,loose)=>`<div class="copy${d.startsWith('vail')?' v':''}"><b>${esc(name(d))}</b><div class="txt">${diff(ref,g[0],loose)}</div><span class="n">${g[1]} of ${len(ref)} wrong</span></div>`;
+
+// ---- the tape at the top
+const M={A:'.-',B:'-...',C:'-.-.',D:'-..',E:'.',F:'..-.',G:'--.',H:'....',I:'..',J:'.---',K:'-.-',L:'.-..',M:'--',N:'-.',O:'---',P:'.--.',Q:'--.-',R:'.-.',S:'...',T:'-',U:'..-',V:'...-',W:'.--',X:'-..-',Y:'-.--',Z:'--..',0:'-----',1:'.----',2:'..---',3:'...--',4:'....-',5:'.....',6:'-....',7:'--...',8:'---..',9:'----.','/':'-..-.','?':'..--..','.':'.-.-.-',',':'--..--','=':'-...-','+':'.-.-.','\u0001':'...-.-','\u0002':'-.--.'};
+const key=c=>{let x=0,r='';for(const e of M[c]||'')r+=`<rect x="${x*3}" width="${e==='-'?9:3}" height="9"/>`,x+=e==='-'?4:2;return `<svg width="${Math.max(3,x*3-3)}" height="9" aria-hidden="true">${r}</svg>`};
+const T=D.top,order=Object.keys(T.got).filter(d=>d!=='vail'&&d!=='old').sort((x,y)=>D.sets[0].dec[x].snr['-8']-D.sets[0].dec[y].snr['-8']);
+$('tape').innerHTML=`<p class="cap">One recording at −8 dB (${esc(T.about)}), the one on which the decoders come closest to their usual error rates at that strength. Sent:</p>
+<div class="keys">${[...T.ref].map(c=>c===' '?'<span class="sp"></span>':`<span>${key(c)}${show(c)}</span>`).join('')}</div>
+${['vail',...order.slice(0,6)].map(d=>copy(d,T.got[d],T.ref,0)).join('')}
+<p class="key"><span class="txt"><u>X</u></span> wrong or added &nbsp; <span class="txt"><s>X</s></span> missed. The six rivals that do best at −8 dB; <a href="#diffs" style="color:#1539d1">more recordings and all decoders below</a>.</p>`;
+
+// ---- verdict of each set: vail against the rival that comes nearest
+const near=(s,k='d')=>rivals.filter(r=>s.dec[r]&&s.dec[r][k]!==undefined).map(r=>[s.dec[r],r]).sort((x,y)=>x[0][k]-y[0][k])[0];
+const verdict=(s,one)=>{const [e,r]=near(s,one?'d1':'d'),[d,lo,hi]=one?[e.d1,e.lo1,e.hi1]:[e.d,e.lo,e.hi];return {r,e,d,lo,hi,mine:one?e.mine1:e.mine,v:lo>0?'vail':hi<0?'bad':'mute'}};
+const won=sets.filter(s=>verdict(s).v==='vail').length,CW=sets.find(s=>s.id==='cwformer_home');
+$('score').innerHTML=`<dt>${won}</dt><dd>of 11 test sets won outright</dd><dt>${sets.filter(s=>s!==CW&&verdict(s).v==='mute').length}</dt><dd>level with the best rival</dd><dt>1</dt><dd>level or lost, depending on how it is scored</dd>`;
+
+// ---- scoreboard
+let metric='cer',rival='cwformer';
+const avg=(d,m)=>{const v=sets.map(s=>s.dec[d==='vail_one'&&!s.home?'vail':d]).map(e=>e&&e[m]);return v.some(x=>x===undefined)?null:v.reduce((a,b)=>a+b)/v.length};
+function board(){
+  const ok=metric==='ok',rows=['vail','vail_one',...rivals].map(d=>[d,avg(d,metric)]);
+  const tail=rows.slice(2).sort((x,y)=>(x[1]===null)-(y[1]===null)||(ok?y[1]-x[1]:x[1]-y[1]));
+  const cell=(e,x,best)=>x===null||x===undefined?'<td>–</td>':`<td${best?' class="best"':''} style="background:color-mix(in oklab,var(--bad) ${(Math.min(80,ok?(100-x)*.8:x)*.7).toFixed(0)}%,var(--bg))">${(ok?x.toFixed(1):f1(x))}${e&&e.part?'*':''}</td>`;
+  const top=v=>ok?Math.max(...v):Math.min(...v);
+  const bests=sets.map(s=>top(['vail',...rivals].filter(d=>s.dec[d]).map(d=>s.dec[d][metric]))),bavg=top(rows.filter(r=>r[1]!==null).map(r=>r[1]));
+  $('heat').innerHTML=`<thead><tr><th scope="col">Decoder</th><th scope="col">Average</th>${sets.map(s=>`<th scope="col">${esc(s.title)}</th>`).join('')}</tr></thead><tbody>`+
+    [rows[0],rows[1],...tail].map(([d,a])=>`<tr class="${d.startsWith('vail')?'v':d===rival?'on':''}" data-d="${d}"><th scope="row">${esc(name(d))}</th>${cell(null,a,a===bavg)}${sets.map((s,k)=>{const e=s.dec[d];if(!e&&s.dev[d])return cell(null,s.dev[d][metric],false).replace('</td>','†</td>');return d==='vail_one'&&!s.home?'<td class="small">same</td>':cell(e,e&&e[metric],e&&d!=='vail_one'&&e[metric]===bests[k])}).join('')}</tr>`).join('')+'</tbody>'}
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{metric=b.dataset.m;document.querySelectorAll('[data-m]').forEach(x=>x.setAttribute('aria-pressed',x===b));board()});
+$('heat').onclick=e=>{const d=e.target.closest('tr')?.dataset.d;if(d&&!d.startsWith('vail')){choose(d);$('duel').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}};
+
+// ---- one on one
+$('rival').innerHTML=rivals.map(r=>`<option value="${r}">${esc(name(r))}</option>`).join('');
+$('rival').onchange=e=>choose(e.target.value);
+function duel(){
+  $('rname').textContent=name(rival);
+  $('bars').innerHTML=sets.map(s=>{const e=s.dec[rival];if(!e)return `<div class="row"><span>${esc(s.title)}</span><span class="small">not run</span><span></span></div>`;
+    const t=e.n-e.w-e.l,p=(n,c)=>n?`<span style="flex:${n} 0 0;background:var(--${c})" title="${n} of ${e.n}"></span>`:'';
+    return `<div class="row"><span>${esc(s.title)}</span><div class="stack3" role="img" aria-label="vail fewer errors in ${e.w}, same in ${t}, ${esc(name(rival))} fewer in ${e.l}">${p(e.w,'vail')}${p(t,'mute')}${p(e.l,'bad')}</div><span class="r">${f1(e.mine)} : ${f1(e.cer)}${e.part?'*':''}</span></div>`}).join('')}
+function choose(d){rival=d;$('rival').value=d;board();duel();draw()}
+
+// ---- errors against signal strength
+const syn=D.sets[0],SN=Object.keys(syn.dec.vail.snr).map(Number).sort((a,b)=>b-a),lines=['vail',...rivals].filter(d=>syn.dec[d]&&!syn.dec[d].part);
+let P=null;
+function draw(){
+  const g=$('chart'),W=g.clientWidth,H=430,L=34,R=W<600?92:170,B=44,x=v=>L+(SN[0]-v)/(SN[0]-SN.at(-1))*(W-L-R),y=c=>14+(1-Math.min(c,112)/112)*(H-B-14);
+  if(!W)return;P={x,y,W};let h='';
+  for(const v of [0,25,50,75,100])h+=`<path d="M${L} ${y(v)}H${W-R}" stroke="var(--line)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v}</text>`;
+  for(const v of SN)if(W>600||![-6,-10,-12].includes(v))h+=`<text x="${x(v)}" y="${H-B+20}" text-anchor="middle">${String(v).replace('-','−')}</text>`;
+  h+=`<text x="${(L+W-R)/2}" y="${H-4}" text-anchor="middle">signal strength, dB</text>`;
+  const o=lines.filter(d=>d!=='vail'&&d!==rival),path=d=>'M'+SN.map(v=>`${x(v).toFixed(1)} ${y(syn.dec[d].snr[v]).toFixed(1)}`).join('L');
+  for(const d of o)h+=`<path d="${path(d)}" fill="none" stroke="var(--mute)" stroke-width="1.5"/>`;
+  const last=d=>syn.dec[d].snr[SN.at(-1)];
+  if(lines.includes(rival)){h+=`<path d="${path(rival)}" fill="none" stroke="var(--bad)" stroke-width="2.5"/>`+SN.map(v=>`<circle cx="${x(v)}" cy="${y(syn.dec[rival].snr[v])}" r="4" fill="var(--bad)" stroke="var(--bg)" stroke-width="2"/>`).join('')+`<text class="vt" x="${W-R+10}" y="${y(last(rival))+5}">${esc(name(rival))}</text>`}
+  h+=`<path d="${path('vail')}" fill="none" stroke="var(--vail)" stroke-width="3.5"/>`+SN.map(v=>`<circle cx="${x(v)}" cy="${y(syn.dec.vail.snr[v])}" r="5" fill="var(--vail)" stroke="var(--bg)" stroke-width="2"/>`).join('')+`<text class="vt" x="${W-R+10}" y="${y(last('vail'))+5}">vail</text>`;
+  g.innerHTML=h}
+$('chart').onpointermove=e=>{if(!P)return;const r=$('chart').getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;
+  const v=SN.reduce((a,b)=>Math.abs(P.x(b)-px)<Math.abs(P.x(a)-px)?b:a),d=lines.reduce((a,b)=>Math.abs(P.y(syn.dec[b].snr[v])-py)<Math.abs(P.y(syn.dec[a].snr[v])-py)?b:a),t=$('tip');
+  t.hidden=false;t.textContent=`${name(d)}: ${f1(syn.dec[d].snr[v])} at ${String(v).replace('-','−')} dB`+(d==='vail'?'':` (vail ${f1(syn.dec.vail.snr[v])})`);
+  t.style.left=Math.max(8,Math.min(innerWidth-t.offsetWidth-8,e.clientX+14))+'px';t.style.top=e.clientY-42+'px'};
+$('chart').onpointerleave=()=>$('tip').hidden=true;
+$('snrtable').innerHTML=`<thead><tr><th scope="col">Decoder</th>${SN.map(v=>`<th scope="col">${String(v).replace('-','−')} dB</th>`).join('')}</tr></thead><tbody>${lines.map(d=>`<tr class="${d==='vail'?'v':''}"><th scope="row">${esc(name(d))}</th>${SN.map(v=>`<td>${f1(syn.dec[d].snr[v])}</td>`).join('')}</tr>`).join('')}</tbody>`;
+
+// ---- how sure
+const X=v=>50+Math.max(-20,Math.min(20,v))/20*50;
+$('forest').innerHTML=sets.flatMap(s=>s.home?[[s,0],[s,1]]:[[s,0]]).map(([s,one])=>{const v=verdict(s,one);
+  return `<div class="row"><span>${one?'<small>… if vail gives one text</small>':esc(s.title)}</span><div class="ax" style="--c:var(--${v.v})" role="img" aria-label="${sign(v.d)}, from ${sign(v.lo)} to ${sign(v.hi)}"><i style="left:${X(v.lo)}%;right:${100-X(v.hi)}%"></i><b style="left:${X(v.d)}%"></b></div><small>${esc(name(v.r))}: ${sign(v.d)} (${sign(v.lo)} to ${sign(v.hi)})</small></div>`}).join('');
+
+// ---- the copies
+let at=0,pick=[];
+$('set').innerHTML=sets.map(s=>`<option value="${s.id}">${esc(s.title)}</option>`).join('');
+function copies(){const e=pick[at],s=sets.find(x=>x.id===e.set);
+  $('where').textContent=`Recording ${at+1} of ${pick.length}: ${e.why==='worst'?'where vail loses the most':'drawn at random'}${e.about?', '+e.about:''}`;
+  const ds=Object.keys(e.got).filter(d=>d!=='old'&&!(d==='vail_one'&&e.got[d][0]===e.got.vail[0]));
+  ds.sort((x,y)=>y.startsWith('vail')-x.startsWith('vail')||e.got[x][1]-e.got[y][1]);
+  $('copies').innerHTML=`<div class="copy"><b>Sent</b><div class="txt">${[...e.ref].map(show).join('')}</div><span class="n">${len(e.ref)} characters</span></div>`+ds.map(d=>copy(d,e.got[d],e.ref,e.loose)).join('')}
+$('set').onchange=()=>{pick=D.examples.filter(e=>e.set===$('set').value);at=0;copies()};
+$('prev').onclick=()=>{at=(at+pick.length-1)%pick.length;copies()};$('next').onclick=()=>{at=(at+1)%pick.length;copies()};
+
+// ---- what each is
+$('about').innerHTML=`<thead><tr><th scope="col">Decoder</th><th scope="col">What it is</th><th scope="col">Source and version</th><th scope="col" class="num">Average errors</th></tr></thead><tbody>`+
+  [['vail','TheRealKamisama/vail-decoder (1.0.0)','one search over text, timing and carrier phase, with a language model; finds every station by itself'],...D.about.filter(r=>r[0]!=='old vail')].map(([n,src,what])=>{const a=n==='vail'||rivals.includes(n)?avg(n,'cer'):null;
+  return `<tr><th scope="row">${esc(n)}</th><td>${esc(what||{ggmorse:'a Morse decoding library',multimon:'a decoder of many radio modes, Morse among them'}[n]||'')}</td><td class="small">${esc(src)}</td><td class="num">${a===null?'not on every set':f1(a)+' per 100'}</td></tr>`}).join('')+'</tbody>';
+
+// ---- false text
+const F=Object.entries(D.false.dec).filter(([d])=>d!=='old vail_decode').sort((a,b)=>a[1][0]-b[1][0]),fm=F.at(-1)[1][0];
+$('false').innerHTML=F.map(([d,[n]])=>`<span>${esc(name(d))}</span><div><span style="width:${(n/fm*78).toFixed(1)}%${d.startsWith('vail')?';background:var(--vail)':''}"></span>${n.toLocaleString('en')}</div>`).join('');
+
+$('set').onchange();choose('cwformer');
+const ro=new ResizeObserver(draw);ro.observe($('chart'));
+}</script>
+</body>
+</html>
