@@ -269,8 +269,8 @@ $('prev').onclick=()=>{at=(at+pick.length-1)%pick.length;copies()};$('next').onc
 
 // ---- what each is
 $('about').innerHTML=`<thead><tr><th scope="col">Decoder</th><th scope="col">What it is</th><th scope="col">Source and version</th><th scope="col" class="num">Average errors</th></tr></thead><tbody>`+
-  [['vail','TheRealKamisama/vail-decoder (1.0.0)','one search over text, timing and carrier phase, with a language model; finds every station by itself'],...D.about.filter(r=>r[0]!=='old vail')].map(([n,src,what])=>{const a=n==='vail'||rivals.includes(n)?avg(n,'cer'):null;
-  return `<tr><th scope="row">${esc(n)}</th><td>${esc(what||{ggmorse:'a Morse decoding library',multimon:'a decoder of many radio modes, Morse among them'}[n]||'')}</td><td class="small">${esc(src)}</td><td class="num">${a===null?'not on every set':f1(a)+' per 100'}</td></tr>`}).join('')+'</tbody>';
+  [['vail','TheRealKamisama/vail-decoder (1.0.0)','one search over text, timing and carrier phase, with a language model; finds every station by itself'],...D.about.filter(r=>r[0]!=='old vail')].map(([n,src,what])=>{const id=n==='vail'?n:rivals.find(r=>r===n||name(r)===n),a=id?avg(id,'cer'):null;
+  return `<tr><th scope="row">${esc(n)}</th><td>${esc(what.replace(/ \(`.*$/,'')||{ggmorse:'a Morse decoding library',multimon:'a decoder of many radio modes, Morse among them'}[n]||'')}</td><td class="small">${esc(src)}</td><td class="num">${a===null?'not on every set':f1(a)+' per 100'}</td></tr>`}).join('')+'</tbody>';
 
 // ---- false text
 const F=Object.entries(D.false.dec).filter(([d])=>d!=='old vail_decode').sort((a,b)=>a[1][0]-b[1][0]),fm=F.at(-1)[1][0];
