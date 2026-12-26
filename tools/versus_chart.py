@@ -47,7 +47,7 @@ def chart(snrs, cers, c):
         return f'<text x="{px:.1f}" y="{py:.1f}" font-size="{size}" fill="{c[fill]}"{more}>{s}</text>'
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
            'font-family="system-ui, -apple-system, \'Segoe UI\', sans-serif">',
-           "<title>Errors per 100 characters against SNR, vail and nine other decoders</title>",
+           f"<title>Errors per 100 characters against SNR, vail and {len(cers) - 1} other decoders</title>",
            f'<rect width="{W}" height="{H}" rx="6" fill="{c["bg"]}"/>',
            text(LEFT - 32, 30, "Errors per 100 characters as the signal gets weaker", 17, "ink", ' font-weight="600"'),
            text(LEFT - 32, 51, "Synthetic test half: 576 recordings, 14 to 36 WPM, with fading, noise, drift, uneven hands, other stations")]

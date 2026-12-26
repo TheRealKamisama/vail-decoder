@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 440" width="860" height="440" role="img" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
-<title>Errors per 100 characters against SNR, vail and nine other decoders</title>
+<title>Errors per 100 characters against SNR, vail and 10 other decoders</title>
 <rect width="860" height="440" rx="6" fill="#ffffff"/>
 <text x="24.0" y="30.0" font-size="17" fill="#191919" font-weight="600">Errors per 100 characters as the signal gets weaker</text>
 <text x="24.0" y="51.0" font-size="13" fill="#666666">Synthetic test half: 576 recordings, 14 to 36 WPM, with fading, noise, drift, uneven hands, other stations</text>
@@ -23,32 +23,35 @@
 <text x="668.0" y="403.0" font-size="12" fill="#666666" text-anchor="middle">−14</text>
 <text x="362.0" y="424.0" font-size="12" fill="#666666" text-anchor="middle">SNR in 2500 Hz, dB</text>
 <path d="M56.0 376.4L311.0 362.1L413.0 346.0L464.0 329.6L515.0 291.9L566.0 221.4L617.0 129.6L668.0 97.1" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 97.1L688 75.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="80.4" font-size="13" fill="#666666">picw</text>
+<path d="M674 97.1L688 70.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="75.1" font-size="13" fill="#666666">picw</text>
 <path d="M56.0 380.2L311.0 376.9L413.0 365.1L464.0 350.4L515.0 300.1L566.0 229.1L617.0 84.3L668.0 110.8" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 110.8L688 91.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="96.4" font-size="13" fill="#666666">morse_rs</text>
+<path d="M674 110.8L688 86.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="91.1" font-size="13" fill="#666666">morse_rs</text>
 <path d="M56.0 380.7L311.0 376.1L413.0 370.1L464.0 362.4L515.0 334.8L566.0 268.7L617.0 166.0L668.0 123.4" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 123.4L688 107.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="112.4" font-size="13" fill="#666666">cwformer</text>
+<path d="M674 123.4L688 102.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="107.1" font-size="13" fill="#666666">cwformer</text>
 <path d="M56.0 376.4L311.0 369.0L413.0 362.4L464.0 349.8L515.0 293.8L566.0 192.2L617.0 156.1L668.0 134.0" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 134.0L688 123.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="128.4" font-size="13" fill="#666666">deepcw</text>
+<path d="M674 134.0L688 118.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="123.1" font-size="13" fill="#666666">deepcw</text>
 <path d="M56.0 372.0L311.0 368.7L413.0 354.5L464.0 332.9L515.0 316.0L566.0 291.9L617.0 186.7L668.0 135.4" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 135.4L688 139.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="144.4" font-size="13" fill="#666666">libmorsedec</text>
+<path d="M674 135.4L688 134.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="139.1" font-size="13" fill="#666666">libmorsedec</text>
 <path d="M56.0 357.8L311.0 352.3L413.0 332.4L464.0 292.2L515.0 274.4L566.0 243.8L617.0 182.6L668.0 140.3" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 140.3L688 155.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="160.4" font-size="13" fill="#666666">morsedecode</text>
+<path d="M674 140.3L688 150.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="155.1" font-size="13" fill="#666666">morsedecode</text>
 <path d="M56.0 378.3L311.0 373.9L413.0 361.1L464.0 359.7L515.0 340.6L566.0 282.9L617.0 232.1L668.0 141.7" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 141.7L688 171.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="176.4" font-size="13" fill="#666666">morsedesk</text>
+<path d="M674 141.7L688 166.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="171.1" font-size="13" fill="#666666">morsedesk</text>
+<path d="M56.0 365.7L311.0 361.6L413.0 359.1L464.0 355.9L515.0 340.0L566.0 302.3L617.0 234.6L668.0 166.2" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M674 166.2L688 182.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="187.1" font-size="13" fill="#666666">cw_decoder</text>
 <path d="M56.0 363.8L311.0 357.0L413.0 350.7L464.0 347.9L515.0 331.8L566.0 307.8L617.0 240.8L668.0 180.5" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 180.5L688 187.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="192.4" font-size="13" fill="#666666">vail's older decoder</text>
+<path d="M674 180.5L688 198.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="203.1" font-size="13" fill="#666666">vail's older decoder</text>
 <path d="M56.0 369.0L311.0 365.7L413.0 363.0L464.0 359.4L515.0 344.9L566.0 323.1L617.0 260.5L668.0 196.3" fill="none" stroke="#b0b0b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
-<path d="M674 196.3L688 203.9H695" fill="none" stroke="#b0b0b0"/>
-<text x="700.0" y="208.4" font-size="13" fill="#666666">modern_cw</text>
+<path d="M674 196.3L688 214.6H695" fill="none" stroke="#b0b0b0"/>
+<text x="700.0" y="219.1" font-size="13" fill="#666666">modern_cw</text>
 <path d="M56.0 382.4L311.0 382.1L413.0 380.2L464.0 378.5L515.0 373.6L566.0 369.8L617.0 354.2L668.0 305.0" fill="none" stroke="#257de0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="56.0" cy="382.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
 <circle cx="311.0" cy="382.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
