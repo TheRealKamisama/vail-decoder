@@ -32,7 +32,7 @@ python3 tools/telegrams.py DIR [--fetch] [--builds A,B] [--show]   # real record
 python3 tools/versus.py SET.jsonl --dec build,build/v_NAME,picw --rivals DIR [--by snr] [--test]   # against other decoders (docs/versus.md)
 python3 tools/versus_sets.py syn|qso|field|paired|telegrams ..   # writes its sets, each with a dev and a test half
 python3 tools/versus_chart.py                # redraws the README's chart from docs/versus.md; run it when that table changes
-python3 tools/versus_page.py SETS --eng BUILD --cli BUILD [--tables]   # docs/versus.html and the tables of docs/versus.md, from the kept transcripts
+python3 tools/versus_page.py SETS --eng BUILD --cli BUILD [--more RUN] [--tables]   # docs/versus.html and the tables of docs/versus.md, from the kept transcripts
 tools/rivals/docker/build.sh RIVALS          # the containers and programs of the other decoders, for versus.py
 tools/bench.sh [BUILD_DIR]                   # speed and memory of both decoders
 python3 tools/lnggen.py --english DIR        # regenerates src/lng_table.h (the joint decoder's language model)

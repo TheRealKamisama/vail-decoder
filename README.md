@@ -15,51 +15,97 @@ Its I/Q front end takes an SDR's complex baseband instead, so that engines side 
 
 ## Against other decoders
 
-Nineteen other CW decoders got the same audio as vail: no pitch, no speed, no hint of the text. One script scored them all. The test
-halves of the sets were locked until vail was finished and then scored once (the telegrams are an exception, see
-[docs/versus.md](docs/versus.md)). On them vail is **ahead on eight of eleven sets and level with the best on two**. On the last one, made by
-cwformer's author, it is level or behind, depending on how one counts.
+Nineteen other CW decoders got the same audio as vail: no pitch, no speed, no hint of the text. One script scored them all, on eleven test
+sets that were locked until vail was finished (the telegrams are an exception, see [docs/versus.md](docs/versus.md#the-sets)). vail prints
+every station it hears, so it is counted in two ways:
+
+| Errors per 100 characters, average of the eleven sets | |
+| --- | ---: |
+| **vail picks by itself**: it gives one text, and nobody helps it | **8.2** |
+| **you pick the station**: the text nearest to what was sent counts, as when you read vail's list and decide whom to answer | **6.4** |
+| cwformer, the best of the others | 18.0 |
+
+The first is the one to compare decoders by. Counted like that, vail is clearly ahead of all the others on six of the eleven sets, level
+with the best on four, and behind on one, cwformer's own. If you pick the station, it is clearly ahead on seven, level on four, and behind
+on none.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/versus-snr-dark.svg">
   <img src="docs/versus-snr.svg" width="860" alt="Errors per 100 characters against SNR. At -10 dB vail makes 5, the next best decoder 22, the others 28 to 70. At -12 dB vail makes 11, the next best 45. At -14 dB vail makes 29, the next best 69.">
 </picture>
 
-Errors per 100 characters on the test halves, the lowest of each row in bold:
+Errors per 100 characters set by set. The lowest of each row is in bold, with vail picking by itself:
 
-| Test set | vail | cwformer | deepcw | picw | morse_rs | morsedecode | best of the rest |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| weak and disturbed signals (synthetic) | **6.6** | 31.4 | 38.3 | 41.9 | 39.9 | 40.9 | modern_cw 22.3 |
-| two stations taking turns (synthetic) | **0.02** | 0.18 | 0.20 | 16.8 | 38.8 | 10.4 | libmorsedec 1.3 |
-| clips from the air | **1.8** | 2.4\* | 2.4 | 2.7 | 4.1 | 3.6 | sherlock 10.1 |
-| ... with noise or another station added | **20.3** | 27.5 | 38.5 | 38.8 | 37.8 | 47.9 | sherlock 39.4 |
-| real telegrams | **5.9** | 23.7 | 7.6 | 44.4 | 6.0 | 35.9 | x6x00 14.1 |
-| radio recordings from cwformer's test | 3.0 | 3.1 | 5.8 | **2.9** | 7.3 | 5.5 | libmorsedec 15.3 |
-| picw's own test set | **0.7** | 28.4 | 52.7 | 2.1 | 18.3 | 66.4 | sherlock 16.5 |
-| morsedecode's own | **4.0** (5.5) | 23.6 | 22.5 | 28.1 | 35.3 | 12.0 | sherlock 33.5 |
-| morseformer's own | **3.5** (3.6) | 17.9 | 24.2 | 17.7 | 19.1 | 22.5 | sherlock 26.4 |
-| morse_rs's own | **6.8** (11.3) | 19.4\* | 31.5 | 38.0 | 19.3 | 33.2 | sherlock 19.5 |
-| cwformer's own | **18.1** (31.7) | 18.9 | 38.8 | 66.8 | 54.4 | 62.1 | sherlock 45.4 |
+| Test set | vail picks by itself | you pick the station | cwformer | deepcw | picw | morse_rs | morsedecode | best of the rest |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Weak and disturbed | **6.6** | 6.6 | 31.4 | 38.3 | 41.9 | 39.9 | 40.9 | modern_cw 22.3 |
+| Two stations taking turns | **0.02** | 0.02 | 0.2 | 0.2 | 16.8 | 38.8 | 10.4 | libmorsedec 1.3 |
+| Off the air | **1.8** | 1.8 | 2.3 | 2.4 | 2.7 | 4.1 | 3.6 | sherlock 10.1 |
+| Off the air, made worse | **20.3** | 20.3 | 27.5 | 38.5 | 38.8 | 25.8 | 47.9 | morsedesk 33.1 |
+| Real telegrams | **5.9** | 5.9 | 23.7 | 7.6 | 44.4 | 6.0 | 35.9 | x6x00 14.1 |
+| CWformer's radio test | 3.0 | 3.0 | 3.1 | 5.8 | **2.9** | 4.6 | 5.5 | morsedesk 14.2 |
+| picw's own | **0.7** | 0.7 | 28.4 | 52.7 | 2.1 | 16.7 | 66.4 | morsedesk 10.3 |
+| morsedecode's own | **5.5** | 4.0 | 23.6 | 22.5 | 28.1 | 28.9 | 12.0 | modern_cw 21.4 |
+| morseformer's own | **3.6** | 3.5 | 17.9 | 24.2 | 17.7 | 19.1 | 22.5 | cw_decoder 17.2 |
+| morse_rs's own | **11.3** | 6.8 | 21.0 | 31.5 | 38.0 | 19.2 | 33.2 | morsedesk 11.9 |
+| cwformer's own | 31.7 | 18.1 | **18.9** | 38.8 | 66.8 | 37.0 | 62.1 | modern_cw 33.5 |
+| **average** | **8.2** | 6.4 | 18.0 | 23.9 | 27.3 | 21.8 | 30.9 | morsedesk 25.5 |
 
-In the last five sets a decoder that prints several stations, as vail-cli does, is scored on the text nearest the reference; in brackets is
-what vail has if it must give a single text. \*: on a sample of the set. Sixteen of the nineteen were run on the test halves. The other three,
-cw-decoder, DeepFist and csdr-cwskimmer, were far behind on the halves used for tuning.
+The first two sets are of vail's own making, which favours it. The other nine are not ([thanks](#thanks-to-the-other-decoders)). On the
+first six vail ran as a single engine, which gives one text, so both counts are the same. The last five are read with `vail-cli --all`,
+which hides nothing. Each program alone on all eleven sets is ahead of the others too, when it picks: 12.1 for the engine, 10.1 for
+`vail-cli --all`, and 13.9 for `vail-cli` with its normal filter. If another decoder prints several stations, the nearest text counts.
+morse_rs is shown with the better of its two ways, one text or all its channels; the second was not run on the first three sets.
 
-In 36 minutes of recordings without any Morse, vail-cli writes 136 characters of false text, deepcw 143, and the others 369 to 4167.
+In 36 minutes of recordings without any Morse, vail-cli writes 136 characters of false text, deepcw 143, and the others 351 to 4167.
+vail-cli's filter was set with these recordings.
 
 What is not won:
 
-- **Two sets are level, not ahead:** telegrams (71 errors against morse_rs's 72) and the radio recordings (40 against picw's 39).
-- **cwformer's own set, if there may be one text only.** Up to three other signals are keyed beside the station that counts. vail reads that one as
-  well as cwformer does, but it cannot tell which one is meant, and cwformer was trained to.
-- **Word spaces** are left out of the table. With them counted, vail is level with picw on clips from the air (4.0 each) and a little behind cwformer.
+- **Three sets are level, whoever picks:** clips off the air (491 errors against cwformer's 627, but from only 19 groups of recordings),
+  telegrams (71 against morse_rs's 72) and the radio test (40 against picw's 39).
+- **Choosing one station.** cwformer's own set keys up to three other signals beside the one that counts. vail reads that one as well as
+  cwformer does, but it cannot tell which one is meant, and cwformer was trained to. In the same way, with a second station on top of a clip
+  off the air, vail often copies the wrong one: 43.6, against 27.8 for cwformer and 6.7 for morse_rs with all its channels.
+- **Word spaces** are left out of the table. With them counted, cwformer is better on clips off the air (3.1 against 4.0).
 - **Closed programs** could not be run: CW Skimmer, MRP40, CwGet, Morse Expert. Nothing is claimed about them.
-- The two synthetic sets are of vail's own making, which favours it. The five sets of other authors are there to balance that.
 
 So vail is the best of the twenty that could be run, and whether it is the best of all is open until CW Skimmer reads the same recordings.
 
-Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md). **[The comparison as a page](https://therealkamisama.github.io/vail-decoder/versus.html)**
-shows the same with what each decoder wrote, marked against what was sent.
+Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md), and also
+[what this section said wrongly](docs/versus.md#corrections) before 27 December 2026.
+**[The comparison as a page](https://therealkamisama.github.io/vail-decoder/versus.html)** shows the same with what each decoder wrote,
+marked against what was sent.
+
+### Thanks to the other decoders
+
+This comparison stands on the work of others. Thank you to everybody who publishes a decoder that can be run and read:
+
+- [CWformer](https://github.com/parsimo2010/CWformer) and [MorseDecode](https://github.com/parsimo2010/MorseDecode) by Harris Butler
+  (parsimo2010)
+- [deepcw-engine](https://github.com/e04/deepcw-engine) by e04
+- [pi-cw](https://github.com/pbrass/pi-cw) by pbrass and contributors
+- [morse-rs](https://github.com/navado/morse-rs) by navado and contributors
+- [morseformer](https://github.com/sderhy/morseformer) by Sébastien Derhy and contributors
+- [MorseDesk](https://github.com/manh2303code/morsedesk) by manh2303code
+- [DeepFist](https://github.com/n9bc/DeepFist) by Brent Crier (N9BC)
+- [modern-cw-decoder](https://github.com/SP9EPS/modern-cw-decoder) by SP9EPS
+- [Sherlock Morse](https://github.com/NR5P/SherlockMorse) by NR5P
+- [cw-decoder](https://github.com/thunder719x/cw-decoder) by BD6LBA
+- [cw4i](https://github.com/nextzlog/cw4i) by JG1VPP and JS2FVO
+- [libmorsedec](https://github.com/goodspeed34/libmorsedec) by goodspeed34
+- [ggmorse](https://github.com/ggerganov/ggmorse) by Georgi Gerganov
+- [fldigi](https://sourceforge.net/projects/fldigi/) by Dave Freese (W1HKJ), Mauri Niininen (AG1LE) and others
+- [manta](https://github.com/HagaleTechnologies/manta) by Hagale Technologies
+- [csdr-cwskimmer](https://github.com/luarvique/csdr-cwskimmer) by Marat Fayzullin
+- [multimon-ng](https://github.com/EliasOenal/multimon-ng) by Elias Önal and others, on multimon by Thomas Sailer
+- [cw-decoder-lab](https://github.com/rongunn-hue/cw-decoder-lab) by rongunn-hue, on OpenX6X00 by Guru-RF
+
+**Eight of the eleven test sets are their work too**, and they are what makes this a fair test. The clips off the air, and the same made
+worse, are from MorseDecode, the radio test is CWformer's, and five sets come from the generators that pi-cw, MorseDecode, morseformer,
+morse-rs and CWformer test themselves with. The recordings in them were made by many more: DK3QN, PE0FKO and KC2LRC for the radio test,
+IZ4KBW for the telegrams, and the people of Freesound for those without Morse. [docs/versus.md](docs/versus.md#thanks) names them all, with
+versions and licences.
 
 ## Features
 
