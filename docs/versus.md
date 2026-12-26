@@ -3,8 +3,8 @@
 Every decoder here got the same files: no pitch, no speed, no hint of the text, a fresh start for each file. All of them were scored by
 the same script. The aim was to beat every one that can be run, including on the test sets their own authors publish results for.
 
-[versus.html](versus.html) shows the same results as a page, with each decoder's copies marked against what was sent. GitHub shows only its
-source: download it and open it in a browser.
+[The comparison as a page](https://therealkamisama.github.io/vail-decoder/versus.html) shows the same results with each decoder's copies
+marked against what was sent. It is [versus.html](versus.html) here.
 
 ## In short
 

@@ -58,8 +58,8 @@ What is not won:
 
 So vail is the best of the twenty that could be run, and whether it is the best of all is open until CW Skimmer reads the same recordings.
 
-Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md). [docs/versus.html](docs/versus.html)
-shows the same as a page, with what each decoder wrote marked against what was sent; download it and open it in a browser.
+Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md). **[The comparison as a page](https://therealkamisama.github.io/vail-decoder/versus.html)**
+shows the same with what each decoder wrote, marked against what was sent.
 
 ## Features
 
