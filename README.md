@@ -30,22 +30,22 @@ Errors per 100 characters on the test halves, the lowest of each row in bold:
 | Test set | vail | cwformer | deepcw | picw | morse_rs | morsedecode | best of the rest |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | weak and disturbed signals (synthetic) | **6.6** | 31.4 | 38.3 | 41.9 | 39.9 | 40.9 | modern_cw 22.3 |
-| two stations taking turns (synthetic) | **0.02** | 0.18 | 0.20 | 16.8 | – | 10.4 | morsedec 1.3 |
-| clips from the air | **1.8** | 2.4\* | 2.4 | 2.7 | 4.1 | 3.6 | – |
-| ... with noise or another station added | **20.3** | 27.5 | 38.5 | 38.8 | 37.8 | 47.9 | – |
-| real telegrams | **5.9** | 23.7 | 7.6 | 44.4 | 6.0 | 35.9 | morseformer 14.8 |
-| radio recordings from cwformer's test | 3.0 | 3.1 | 5.8 | **2.9** | 7.3 | 5.5 | – |
-| picw's own test set | **0.7** | 28.4 | 52.7 | 2.1 | 18.3 | 66.4 | – |
-| morsedecode's own | **4.0** (5.5) | 23.6 | 22.5 | 28.1 | 35.3 | 12.0 | – |
-| morseformer's own | **3.5** (3.6) | 17.9 | 24.2 | 17.7 | 19.1 | 22.5 | morseformer 32.3 |
-| morse_rs's own | **6.8** (11.3) | 19.4\* | 31.5 | 38.0 | 19.3 | 33.2 | – |
-| cwformer's own | **18.1** (31.7) | 18.9 | 38.8 | 66.8 | 54.4 | 62.1 | – |
+| two stations taking turns (synthetic) | **0.02** | 0.18 | 0.20 | 16.8 | 38.8 | 10.4 | morsedec 1.3 |
+| clips from the air | **1.8** | 2.4\* | 2.4 | 2.7 | 4.1 | 3.6 | sherlock 10.1 |
+| ... with noise or another station added | **20.3** | 27.5 | 38.5 | 38.8 | 37.8 | 47.9 | sherlock 39.4 |
+| real telegrams | **5.9** | 23.7 | 7.6 | 44.4 | 6.0 | 35.9 | x6x00 14.1 |
+| radio recordings from cwformer's test | 3.0 | 3.1 | 5.8 | **2.9** | 7.3 | 5.5 | morsedec 15.3 |
+| picw's own test set | **0.7** | 28.4 | 52.7 | 2.1 | 18.3 | 66.4 | sherlock 16.5 |
+| morsedecode's own | **4.0** (5.5) | 23.6 | 22.5 | 28.1 | 35.3 | 12.0 | sherlock 33.5 |
+| morseformer's own | **3.5** (3.6) | 17.9 | 24.2 | 17.7 | 19.1 | 22.5 | sherlock 26.4 |
+| morse_rs's own | **6.8** (11.3) | 19.4\* | 31.5 | 38.0 | 19.3 | 33.2 | sherlock 19.5 |
+| cwformer's own | **18.1** (31.7) | 18.9 | 38.8 | 66.8 | 54.4 | 62.1 | sherlock 45.4 |
 
 In the last five sets a decoder that prints several stations, as vail-cli does, is scored on the text nearest the reference; in brackets is
-what vail has if it must give a single text. \*: on a sample of the set. Nine of the nineteen were run on the test halves. The other ten,
-fldigi's receiver, ggmorse and multimon-ng among them, were far behind on the halves used for tuning.
+what vail has if it must give a single text. \*: on a sample of the set. Sixteen of the nineteen were run on the test halves. The other three,
+cw-decoder, DeepFist and csdr-cwskimmer, were far behind on the halves used for tuning.
 
-In 36 minutes of recordings without any Morse, vail-cli writes 136 characters of false text, deepcw 143, and the others 488 to 4167.
+In 36 minutes of recordings without any Morse, vail-cli writes 136 characters of false text, deepcw 143, and the others 369 to 4167.
 
 What is not won:
 
@@ -56,7 +56,10 @@ What is not won:
 - **Closed programs** could not be run: CW Skimmer, MRP40, CwGet, Morse Expert. Nothing is claimed about them.
 - The two synthetic sets are of vail's own making, which favours it. The five sets of other authors are there to balance that.
 
-Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md).
+So vail is the best of the twenty that could be run, and whether it is the best of all is open until CW Skimmer reads the same recordings.
+
+Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md). [docs/versus.html](docs/versus.html)
+shows the same as a page, with what each decoder wrote marked against what was sent; download it and open it in a browser.
 
 ## Features
 
