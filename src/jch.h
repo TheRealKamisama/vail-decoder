@@ -37,6 +37,8 @@ typedef struct {
     uint8_t lev[JCH_RING];         /* the samples' powers as steps of a logarithmic scale ... */
     int16_t hist[256];             /* ... and how many of the last JCH_LEVEL_BACK + JCH_LOOK are at each */
     int nh;
+    int quarterAt, under;          /* the step that a quarter of them are below, how many are, ... */
+    float quarter;                 /* ... and the power there */
     float line;                    /* carrier's offset from bin, rad per frame: smoothed estimate ... */
     float lineNow;                 /* ... and the last one from the spectrum */
     float slope;                   /* by which both change per frame */
@@ -62,8 +64,8 @@ typedef struct {
     float narrow;                  /* how often the channel's own samples tell more noise than the bins beside it, 0 to 1 */
     JchCpx was[JCH_TURN];          /* the last samples, turned to 0 Hz; 0 for a weak one */
     JchCpx once, twice;            /* means of the turn between two strong ones JCH_TURN frames apart, and of twice that turn */
-    float w[2 * JCH_J + 1];        /* the weights of the bins then */
-    float wNoise;                  /* and the noise of a sample with them, over the usual */
+    float w[2 * JCH_J + 1];        /* the weights of the bins in a sample */
+    float wNoise;                  /* and the noise it has if they were shaped against neighbours, over the usual */
     float z2;                      /* the last sample's power over its noise */
     float loud;                    /* energy gained per frame of sending, over about 2 s of it; wanes slowly in between */
     long sent;                     /* frames of sending */
@@ -80,7 +82,7 @@ typedef struct {
 } JchBand;
 float jch_band(JchBand *b, const float *power);   /* the factor for this frame: 1, or more in a crash */
 
-void jch_init_tables(void);
+int jch_init_tables(void);          /* 0: there is no memory for it */
 /* bin: the carrier, in bins from the first of a frame. firstBin: how many bins that one is above 0 Hz, and turn: how far a
  * signal turns in a frame for each bin it is above 0 Hz, in full turns (the front end's: 26 and 85 / 1024). found: the mean
  * power of the signal there, 0 if it is not known: until that is heard, one that is much weaker is not followed */
@@ -96,8 +98,8 @@ void jch_near(Jch *c, int n, const double *bin, const float *power, const uint8_
 void jch_beyond(Jch *c, int n, const double *bin);
 /* the mean power that a signal whose own is power leaves in a bin that far away */
 float jch_skirt(float power, double away);
-/* the powers in the bins from first to last without this signal and its keying */
-void jch_beside(const Jch *c, const float *bins, int first, int last, float *power);
+/* the powers in the bins without this signal and its keying; that of its own bins stays as it is */
+void jch_beside(const Jch *c, const float *bins, float *power);
 /* there was no signal in the frames that came from .. to frames before the last one, which have not been decoded yet (from <
  * JCH_LOOK): what was heard is not to be taken for one */
 void jch_silence(Jch *c, int from, int to);

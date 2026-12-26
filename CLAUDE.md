@@ -63,7 +63,8 @@ look-ahead) → JSD (beam search over text, timing and carrier; language model L
 ```
 
 Its constants are macros with `#ifndef` at the top of `jbm.c`, `jch.c`, `jsd.c` and `lng.c`, so `-DJSD_ANEW=6.0f` builds a variant. A hypothesis is a
-`JsdTok`, which is copied for every step it lives: keep it small. A change is measured with `tools/eval.py`, `tools/weak.py` and the
+`Tok`, which is copied for every step it lives: keep it small. What hypotheses have in common, the carrier (`Car`) and the timing (`Tim`), they
+share. A change is measured with `tools/eval.py`, `tools/weak.py` and the
 **dev** halves of the `versus.py` sets; the test halves are for finished versions only. Differences under 0.2 % on the synthetic
 dev set are noise.
 

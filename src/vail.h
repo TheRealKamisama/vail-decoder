@@ -112,7 +112,7 @@ void API_BinGrid(vail_api *h, double firstHz, double binHz);
 /* How much work API_FeedBins may do (an extension): the most hypotheses its channels hold together in a frame, VAIL_EFFORT by
  * default and again for 0. A clear signal needs 20 to 50 of them and is given up to 150, one near the noise makes use of up to
  * 3000, and what is not Morse takes all it can get; when there are not enough for all, those that need many share them. An
- * x86-64 core takes about 0.2 us for each, so the default is about a tenth of its time at most. A slower processor may be given
+ * x86-64 core takes about 0.15 us for each, so the default is about a twelfth of its time at most. A slower processor may be given
  * fewer, at the cost of the weakest signals. Call it at any time. */
 #ifndef VAIL_EFFORT
 #define VAIL_EFFORT        6000

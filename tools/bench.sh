@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Engine speed and memory: tools/bench.sh [BUILD_DIR] (default build/, made by build.sh).
 # Synthesises the cases once into BUILD_DIR/benchdata/ (about 5 minutes of audio each, fixed seeds) and prints, for each,
-# the least user CPU time of 3 runs as seconds per hour of audio:
+# the least user CPU time of 3 runs, or of 12 for the short ones, as seconds per hour of audio:
 #   idle     one engine fed noise spectra, no FE (an I/Q skimmer's empty slices)
 #   noise    one engine and the FE on band noise
 #   2 sig    one engine and the FE, two stations (25 and 20 WPM)
 #   6 sig    one engine and the FE, six stations 18-32 WPM across the passband
-# with the joint decoder (API_FeedBins) and with the older one (API_Feed), and for each the bytes of an idle engine and of a
-# channel (glibc); then
+# with the joint decoder (API_FeedBins) and with the older one (API_Feed), and for each the bytes of an idle engine, of a new
+# channel, and of an engine that decodes two stations (glibc); then
 #   FE       the FE alone
 cd "$(dirname "$0")/.." || exit 1
 B=${1:-build}
@@ -37,8 +37,8 @@ gen sixb -t "$(text 25 F)" -w 25 -f 540 -n 10 -j 0.03 -r 104 -S "830:32:-5:$(tex
 
 for old in "" "-P"; do
     if [ -z "$old" ]; then echo "joint decoder"; else echo "older decoder"; fi
-    printf '%-8s' "idle";  "$B/bench" $old -i 300
-    printf '%-8s' "noise"; "$B/bench" $old "$D/noise.wav"
+    printf '%-8s' "idle";  "$B/bench" $old -n 12 -i 3000
+    printf '%-8s' "noise"; "$B/bench" $old -n 12 "$D/noise.wav"
     printf '%-8s' "2 sig"; "$B/bench" $old "$D/two.wav"
     printf '%-8s' "6 sig"; "$B/bench" $old "$D/sixa.wav" "$D/sixb.wav"
     "$B/bench" $old -M "$D/two.wav"

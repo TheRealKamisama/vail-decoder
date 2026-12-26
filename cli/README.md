@@ -119,8 +119,8 @@ one, frequencies are offsets from the centre. `--iq` (`-q`) reads raw I/Q on std
 f32, with `--rate`) or from a two-channel sound device. If the spectrum comes out mirrored, `--swap-iq` swaps I and Q.
 
 The work grows with the width decoded, which `--band` narrows, in kHz with I/Q, and with how much there is to hear. On a 4-core
-laptop (Zen 2), a 96 kHz recording of 20 m decodes at 3.8 times real time in 0.5 GB, and one of a busy 15 m at 3.5 times in 0.7 GB;
-250 kS/s from an RTL-SDR decode at about 6 times real time over 70 kHz with ten stations, and at 2.8 times in 1 GB over all of it with 70.
+laptop (Zen 2), a 96 kHz recording of 20 m decodes at 8.9 times real time in 0.16 GB, and one of a busy 15 m at 7.7 times in 0.17 GB;
+250 kS/s from an RTL-SDR decode at 9.8 times real time over 70 kHz with fifteen stations, and at 5.7 times in 0.35 GB over all of it with 70.
 When decoding falls behind a sound device that is being heard live, the engines are given less to do until it keeps up, so what a slow
 machine loses is the weakest signals; with a stream on stdin it is the sending program that drops samples, so narrow the band there.
 

@@ -10,7 +10,7 @@
 
 typedef struct Jbm Jbm;
 
-void jbm_init_tables(void);
+int jbm_init_tables(void);          /* 0: there is no memory for it */
 Jbm *jbm_new(Bcm *b);               /* takes over the channels b has: those it was asked to follow before any input */
 void jbm_free(Jbm *m);              /* after its channels */
 void jbm_set_grid(Jbm *m, double firstHz, double binHz);

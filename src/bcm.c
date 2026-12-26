@@ -19,6 +19,7 @@ void bcm_channel_free(Channel *ch)
         free(ch->pipeline);
     }
     free(ch->msgA);
+    free(ch->frameNew);
     free(ch);
 }
 
@@ -27,7 +28,9 @@ void bcm_free(Bcm *b)
     int i;
     for (i = 0; i < b->nChannels; i++) bcm_channel_free(b->channels[i]);
     free(b->channels);
+    free(b->historyRing);
     b->channels = NULL;
+    b->historyRing = NULL;
     b->nChannels = 0;
 }
 
@@ -224,16 +227,23 @@ static void state_machine(Channel *ch)                     /* 03 §4.9 */
 
 void bcm_add_edit(Channel *ch)
 {
-    Msg *m = ch->msgA;
-    int i, room, n, d = 0;
-    for (i = 0; i < m->replacedCount; i++) ch->frameReplaced += msg_rendered_len(&m->replaced[i]);
-    /* compose "delete d, append newTail" into this frame's single edit */
-    for (i = m->veq; i < m->replacedCount; i++) d += msg_rendered_len(&m->replaced[i]);
+    const Msg *m = ch->msgA;
+    int room, n, d = m->cutLen;
+    ch->frameReplaced += m->replacedLen;
+    /* compose "delete d, append the new ones" into this frame's single edit */
     while (d > 0 && ch->frameNewCount > 0) d -= msg_rendered_len(&ch->frameNew[--ch->frameNewCount]);
     ch->frameDelete += d > 0 ? d : 0;
     room = MSG_CAPACITY - ch->frameNewCount;
     n = m->newTailCount < room ? m->newTailCount : room;
-    memcpy(ch->frameNew + ch->frameNewCount, m->newTail, (size_t)n * sizeof(Char));
+    if (n <= 0) return;
+    if (ch->frameNewCount + n > ch->frameNewCap) {             /* seldom more than a few */
+        const int cap = 2 * (ch->frameNewCount + n);
+        Char *more = realloc(ch->frameNew, (size_t)cap * sizeof *more);
+        if (!more) return;
+        ch->frameNew = more;
+        ch->frameNewCap = cap;
+    }
+    memcpy(ch->frameNew + ch->frameNewCount, m->chars + m->count - m->newTailCount, (size_t)n * sizeof(Char));
     ch->frameNewCount += n;
 }
 
@@ -269,6 +279,7 @@ static int cmp_bin(const void *x, const void *y)
 void bcm_on_frame(Bcm *b, const float *spectrum)           /* 03 §2.3 */
 {
     int i, periodic;
+    if (!b->historyRing && !(b->historyRing = calloc(BCM_HISTORY_FRAMES, sizeof *b->historyRing))) return;
     b->frameCount++;
     periodic = (b->frameCount % BCM_MERGE_PERIOD) == 0;
     if (periodic) merge_by_bin_distance(b);

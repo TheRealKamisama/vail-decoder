@@ -77,8 +77,8 @@ Versions, sets, scoring, confidence intervals and how to repeat it all are in [d
 - **A language model that knows its place.** Only codes of the table can come out. A model of radio traffic and plain text decides
   between readings that the signal leaves open, gives way when code groups are sent, and never forbids anything.
 - **Streaming and bounded.** One 10.625 ms frame (85 samples) per call. No threads and no callbacks.
-  Each message holds at most 500 characters. About 75× real time on one core with two stations in the
-  passband, in 11 MB.
+  Each message holds at most 500 characters. About 240× real time on one core with two stations in the
+  passband, in 1.5 MB.
 - **Host-friendly text output.** The host can poll a delete count and append the new characters,
   and its copy of the text then matches the decoder's revised message exactly.
 
@@ -129,9 +129,11 @@ To build the engine into a firmware or an app, compile the `.c` files in `src/` 
   `fprintf` and `fputc` are only for the debug traces, which stay off unless a tool asks for them.
 - **What it does not do:** no threads, callbacks, file or audio I/O. The host supplies 8 kHz samples and polls for
   text.
-- **Resources:** 0.9 MB for an engine that hears nothing and about 5 MB more for each station. On one desktop core (Zen 2), an engine
-  and its FE run at about 340× real time on noise, 75× with two stations in the passband and 26× with six. The older decoder
-  takes 0.1 MB and 0.24 MB for each channel, and runs at 680×, 150× and 56×. `tools/bench.sh` measures both.
+- **Resources:** 0.56 MB for an engine that hears nothing. With two stations in the passband it holds 1.0 MB on average and
+  1.5 MB at most, with six 1.5 and 2.0 MB, and with one at the noise's edge up to 3.6 MB, as there is more to weigh. The program
+  has 0.6 MB of code and constant tables, and all engines share 0.22 MB of tables in memory. On one desktop core (Zen 2), an engine and its
+  FE run at about 850× real time on noise, 240× with two stations in the passband and 80× with six. The older decoder takes 0.1 MB
+  and 0.2 MB for each channel, and runs at 900×, 170× and 60×. `tools/bench.sh` measures both.
 - **Threads:** one instance (a `vail_api`, a `vail_fe` or a `vail_iq`) is used by one thread at a time, and separate
   instances can run on separate threads at once. They share only lookup tables, built by the first `API_New` and never
   written after, so let that call return before other threads use the engine (create the instances, or just one, before
@@ -155,8 +157,10 @@ API_Free(h);
 vail_fe_free(fe);
 ```
 
-`API_Feed(h, spectrum)`, with the powers that `vail_fe_process` returns, runs the older decoder instead. It needs about a
-twentieth of the memory, and reads weak signals worse. `API_Effort` sets how much work the joint decoder may do, for slower processors.
+`API_Feed(h, spectrum)`, with the powers that `vail_fe_process` returns, runs the older decoder instead. It reads weak signals
+worse, and takes longer where several stations are sending. What speaks for it is the memory while nothing is sent, 0.1 MB instead of
+0.56 MB, and that a signal at the noise's edge costs it no more than a clear one, about half of what the joint decoder needs there.
+`API_Effort` sets how much work the joint decoder may do, for slower processors.
 
 There are also queries for state, pitch, SNR, WPM and channel count (`API_State`, `API_Pitch`,
 `API_Snr`, `API_Wpm`, `API_ChannelCount`). `API_PitchLock(h, hz)` locks the pitch. Full text is

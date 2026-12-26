@@ -67,6 +67,7 @@ void runext_init(RunExt *r, int n, int isMax);
 void runext_free(RunExt *r);
 float runext_push(RunExt *r, float v);
 float filt_select(float *v, int n, int k);
+float filt_highest(const float *v, int n);
 void boxavg_init(BoxAvg *b, int n, int k);
 void boxavg_free(BoxAvg *b);
 float boxavg_push(BoxAvg *b, float v);
@@ -524,10 +525,12 @@ typedef struct { int32_t parent, step; int16_t value; uint8_t isGap, mark; int16
 #define CVD_CONF_RING    128         /* frames of codes waiting to be scored; the delay is clamped below CVD_LAG */
 
 typedef struct {
+    /* what cvd_set_model makes of STA's model, up to mark: sig_init copies it */
     float markEnd[2][CVD_MARK_MAX + 1], markCont[2][CVD_MARK_MAX + 1];   /* dot / dash hazards (log) */
     float gapEnd[CVD_GAP_MAX + 1], gapCont[CVD_GAP_MAX + 1];             /* element gap */
     float cgapEnd[CVD_CGAP_MAX + 1], cgapCont[CVD_CGAP_MAX + 1];         /* letter / word gap */
     float wordProb[CVD_WP_MAX + 1];                                       /* P(word gap | length) */
+    int confDelay, confTol;          /* CVD_CONF_DELAY and CVD_CONF_TOL in frames, at STA's speed */
     float mark[CVD_MAX_NODES][CVD_MARK_MAX + 1];
     int32_t markH[CVD_MAX_NODES][CVD_MARK_MAX + 1];
     float gap[CVD_MAX_NODES][CVD_GAP_MAX + 1];
@@ -542,7 +545,6 @@ typedef struct {
     int outCount;
     int16_t confRing[CVD_CONF_RING]; /* the code node created at each recent step, -1 if none */
     int32_t confNext;                /* the next step whose code is to be scored */
-    int confDelay, confTol;          /* CVD_CONF_DELAY and CVD_CONF_TOL in frames, at STA's speed */
     uint8_t confEpoch;               /* number of the current confidence query (node memo) */
     int32_t bestH;                   /* best_history() of the states as cvd_update left them, if bestValid */
     int bestValid;
@@ -599,9 +601,9 @@ typedef struct {
     Char chars[MSG_CAPACITY];
     int count;
     long dropped;            /* characters shifted out of the front so far, for hosts that follow the text */
-    Char replaced[MSG_CAPACITY]; int replacedCount;
-    int veq;                 /* confirmed-identical prefix of the last merge (08 §4.1 step 2) */
-    Char newTail[MSG_CAPACITY];  int newTailCount;
+    int newTailCount;        /* so many of them, the last ones, are new since the last merge (08 §4.1) */
+    int replacedLen, cutLen; /* the characters on the host's side (msg_rendered_len) of all that the last merge or cut replaced, and of
+                              * those that it did not put back as they were */
     int32_t lastIdxE;
     int clearFlagA, clearFlagB;
 } Msg;
@@ -664,7 +666,7 @@ typedef struct {
 extern FILE *vail_trace;   /* per-frame SIG trace of every channel when non-NULL (debug aid) */
 extern FILE *vail_elems;   /* every classified element of every channel when non-NULL (debug aid):
                             * "id absStartFrame signedDuration kind pitchBin" */
-void sig_init_tables(void);
+int sig_init_tables(void);           /* 0: there is no memory for it */
 void sig_init(Sig *s, int bin);
 void sig_free(Sig *s);
 /* Processes one frame; merges any new text into msg. */
@@ -724,14 +726,14 @@ typedef struct {
     int isCurrent, pinnedFlag;
     int id;
     /* per-frame accumulation for API */
-    Char frameNew[MSG_CAPACITY]; int frameNewCount;
+    Char *frameNew; int frameNewCount, frameNewCap;
     int frameReplaced;       /* spec base: replaced records + their spaces, summed over the frame */
     int frameDelete;         /* host characters to remove before frameNew is appended (tuning E7) */
     float textRate;          /* new characters, leaky sum over about a second (BCM_TUNE_TEXT_RATE) */
 } Channel;
 
 typedef struct {
-    float historyRing[BCM_HISTORY_FRAMES][N_BINS];
+    float (*historyRing)[N_BINS];   /* BCM_HISTORY_FRAMES of them, from the first frame on */
     const float *inputSpectrum;
     float smoothSpectrum[N_BINS], peakRatio[N_BINS];
     uint8_t peakFlags[N_BINS];

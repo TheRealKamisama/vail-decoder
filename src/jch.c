@@ -147,7 +147,9 @@ static float through[(JCH_J + 12) * JCH_SUB + 1];   /* what a steady tone that f
 static double noiseCorr[2 * JCH_J + 1];             /* correlation of the noise in two bins that far apart */
 static float noiseGain;            /* noise power of a sample over that of a bin */
 static float edgeBin, edgeSample;  /* power of a sudden step of a tone a bin away in a bin and in a sample, over the tone's in its bin */
-static float fftC[JCH_FFT / 2], fftS[JCH_FFT / 2];
+static float fftC[JCH_FFT], fftS[JCH_FFT];           /* [h + k]: cos and -sin of pi k / h, for the stage that joins two times h points */
+static uint8_t fftRev[JCH_FFT / 4];                  /* bit reversal of the groups of 4 */
+static float shade[JCH_LINE_BACK + JCH_LOOK + 1];    /* what the samples count in the search for the carrier, the oldest first */
 static int ready;
 
 static double window_at(int n)     /* FE's window n samples from its centre */
@@ -166,48 +168,59 @@ static double pulse(double t)      /* root raised cosine, t in frames */
     return (sin(3.14159265358979 * t * (1 - b)) + q * cos(3.14159265358979 * t * (1 + b))) / (3.14159265358979 * t * (1 - q * q));
 }
 
-void jch_init_tables(void)
+/* cos of m steps of 1 / (JCH_SUB FE_FFT_SIZE) of a turn, from two short tables: the angles below are all such, and very many */
+enum { STEPS = JCH_SUB * FE_FFT_SIZE, FINE = 256 };
+typedef struct { double c[STEPS / FINE], s[STEPS / FINE], cf[FINE], sf[FINE]; } Cosines;
+
+static double cos_of(const Cosines *t, long m)
 {
-    enum { HALF = 200 };           /* samples; FE's window reaches 0 at 217 */
-    static double g[HALF + 1];
-    double sw = 0, sp = 0, norm = 0;
+    const long k = (m < 0 ? -m : m) % STEPS;
+    return t->c[k / FINE] * t->cf[k % FINE] - t->s[k / FINE] * t->sf[k % FINE];
+}
+
+int jch_init_tables(void)
+{
+    enum { HALF = 200, WIDE = FE_FFT_SIZE / 2 + 295, IN = FE_FFT_SIZE / 2 };       /* samples; FE's window reaches 0 at 217 */
+    struct { Cosines t; double g[WIDE + 1], w[IN]; } *x;       /* too much for the stack of a small machine */
+    double sw = 0, sp = 0, norm = 0, all = 0, g0, *g, *w;
+    Cosines *t;
     int i, n, k;
-    if (ready) return;
+    if (ready) return 1;
+    if (!(x = malloc(sizeof *x))) return 0;
+    t = &x->t; g = x->g; w = x->w;
+    for (i = 0; i < STEPS / FINE; i++) { t->c[i] = cos(FE_TWO_PI * i * FINE / STEPS); t->s[i] = sin(FE_TWO_PI * i * FINE / STEPS); }
+    for (i = 0; i < FINE; i++) { t->cf[i] = cos(FE_TWO_PI * i / STEPS); t->sf[i] = sin(FE_TWO_PI * i / STEPS); }
+    for (n = 0; n < IN; n++) w[n] = window_at(n);
     for (n = 0; n <= HALF; n++) {
         double edge = n < 140 ? 1.0 : 0.5 + 0.5 * cos(3.14159265358979 * (n - 140) / (HALF - 140));
-        g[n] = pulse((double)n / FE_HOP_SAMPLES) * edge / window_at(n);
-        norm += (n ? 2 : 1) * g[n] * window_at(n);
+        g[n] = pulse((double)n / FE_HOP_SAMPLES) * edge / w[n];
+        norm += (n ? 2 : 1) * g[n] * w[n];
     }
+    g0 = g[0];
     for (i = 0; i <= (JCH_J + 1) * JCH_SUB; i++) {
         double v = 0, nu = (double)i / JCH_SUB, taper = nu < JCH_J - 2 ? 1.0 : 0.5 + 0.5 * cos(3.14159265358979 * (nu - (JCH_J - 2)) / 3.0);
-        for (n = 0; n <= HALF; n++) v += (n ? 2 : 1) * g[n] * cos(FE_TWO_PI * nu * n / FE_FFT_SIZE);
+        for (n = 0; n <= HALF; n++) v += (n ? 2 : 1) * g[n] * cos_of(t, (long)i * n);
         weight[i] = (float)(v / norm * taper);
     }
+    for (n = 0; n <= WIDE; n++) g[n] = n < 217 ? 1.0 : 0.5 + 0.5 * cos(3.14159265358979 * (n - 217) / 590.0);
     for (i = 0; i <= (JCH_S + 1) * JCH_SUB; i++) {             /* 1 over the whole of FE's window, and then down to 0 */
         double v = 0, nu = (double)i / JCH_SUB, taper = nu < JCH_S ? 1.0 : JCH_S + 1 - nu;
-        for (n = 0; n <= FE_FFT_SIZE / 2 + 295; n++) {
-            double g = n < 217 ? 1.0 : 0.5 + 0.5 * cos(3.14159265358979 * (n - 217) / 590.0);
-            v += (n ? 2 : 1) * g * cos(FE_TWO_PI * nu * n / FE_FFT_SIZE);
-        }
+        for (n = 0; n <= WIDE; n++) v += (n ? 2 : 1) * g[n] * cos_of(t, (long)i * n);
         same[i] = (float)(v / FE_FFT_SIZE * taper);
     }
-    for (n = -FE_FFT_SIZE / 2 + 1; n < FE_FFT_SIZE / 2; n++) {
-        double w = window_at(n), v = weight[0];
-        for (k = 1; k <= JCH_J; k++) v += 2 * weight[k * JCH_SUB] * cos(FE_TWO_PI * k * n / FE_FFT_SIZE);
-        sw += w * w;
-        sp += w * w * v * v;
+    for (n = 1 - IN; n < IN; n++) {
+        double v = weight[0];
+        for (k = 1; k <= JCH_J; k++) v += 2 * weight[k * JCH_SUB] * cos_of(t, (long)k * JCH_SUB * n);
+        sw += w[abs(n)] * w[abs(n)];
+        sp += w[abs(n)] * w[abs(n)] * v * v;
+        all += w[abs(n)];
     }
     noiseGain = (float)(sp / sw);
-    for (sw = 0, n = -FE_FFT_SIZE / 2 + 1; n < FE_FFT_SIZE / 2; n++) sw += window_at(n);
-    edgeBin = (float)(pow(FE_FFT_SIZE / (FE_TWO_PI * sw), 2.0));
-    edgeSample = (float)(pow(FE_FFT_SIZE * g[0] / (FE_TWO_PI * norm), 2.0) * pow(FE_FFT_SIZE / sw, 2.0));
+    edgeBin = (float)(pow(FE_FFT_SIZE / (FE_TWO_PI * all), 2.0));
+    edgeSample = (float)(pow(FE_FFT_SIZE * g0 / (FE_TWO_PI * norm), 2.0) * pow(FE_FFT_SIZE / all, 2.0));
     for (i = 0; i <= (JCH_J + 26) * JCH_SUB; i++) {
-        double v = 0, all = 0;
-        for (n = -FE_FFT_SIZE / 2 + 1; n < FE_FFT_SIZE / 2; n++) {
-            double w = window_at(n);
-            v += w * cos(FE_TWO_PI * i / JCH_SUB * n / FE_FFT_SIZE);
-            all += w;
-        }
+        double v = 0;
+        for (n = 1 - IN; n < IN; n++) v += w[abs(n)] * cos_of(t, (long)i * n);
         response[i] = (float)(v / all);
     }
     for (i = 0; i <= (JCH_J + 12) * JCH_SUB; i++) {
@@ -217,52 +230,75 @@ void jch_init_tables(void)
     }
     for (i = 0; i <= 2 * JCH_J; i++) {
         double v = 0;
-        for (n = -FE_FFT_SIZE / 2 + 1; n < FE_FFT_SIZE / 2; n++) {
-            double w = window_at(n);
-            v += w * w * cos(FE_TWO_PI * i * n / FE_FFT_SIZE);
+        for (n = 1 - IN; n < IN; n++) v += w[abs(n)] * w[abs(n)] * cos(FE_TWO_PI * i * n / FE_FFT_SIZE);
+        noiseCorr[i] = v / all;
+    }
+    for (n = 1; n < JCH_FFT; n *= 2)
+        for (i = 0; i < n; i++) {
+            k = i * (JCH_FFT / 2 / n);
+            fftC[n + i] = (float)cos(FE_TWO_PI * k / JCH_FFT);
+            fftS[n + i] = (float)-sin(FE_TWO_PI * k / JCH_FFT);
         }
-        noiseCorr[i] = v / sw;
-    }
-    for (i = 0; i < JCH_FFT / 2; i++) {
-        fftC[i] = (float)cos(FE_TWO_PI * i / JCH_FFT);
-        fftS[i] = (float)-sin(FE_TWO_PI * i / JCH_FFT);
-    }
-    ready = 1;
+    for (i = 0; i < JCH_FFT / 4; i++)
+        for (k = 1; k < JCH_FFT / 4; k *= 2) fftRev[i] = (uint8_t)(fftRev[i] << 1 | (i & k ? 1 : 0));
+    for (i = -JCH_LINE_BACK; i <= JCH_LOOK; i++)
+        shade[JCH_LINE_BACK + i] = i <= 0 ? 1.0f - 0.8f * (float)-i / JCH_LINE_BACK : 1.0f - 0.8f * (float)i / (float)(JCH_LOOK + 1);
+    free(x);
+    return ready = 1;
 }
 
-static void fft(JchCpx *x)         /* in place, JCH_FFT points */
+/* two stages of the transform, which join four times h points */
+static inline void join(float *re, float *im, const int h)
 {
-    int i, j, k, len;
-    for (i = 1, j = 0; i < JCH_FFT; i++) {
-        int bit = JCH_FFT >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) { JchCpx t = x[i]; x[i] = x[j]; x[j] = t; }
-    }
-    for (len = 2; len <= JCH_FFT; len <<= 1) {
-        int step = JCH_FFT / len;
-        for (i = 0; i < JCH_FFT; i += len)
-            for (k = 0; k < len / 2; k++) {
-                JchCpx *a = x + i + k, *b = a + len / 2;
-                float c = fftC[k * step], s = fftS[k * step], r = b->re * c - b->im * s, m = b->re * s + b->im * c;
-                b->re = a->re - r; b->im = a->im - m;
-                a->re += r; a->im += m;
-            }
+    const float *c1 = fftC + h, *s1 = fftS + h, *c2 = fftC + 2 * h, *s2 = fftS + 2 * h, *c3 = fftC + 3 * h, *s3 = fftS + 3 * h;
+    int i, k;
+    for (i = 0; i < JCH_FFT; i += 4 * h) {
+        float *restrict r0 = re + i, *restrict r1 = r0 + h, *restrict r2 = r1 + h, *restrict r3 = r2 + h;
+        float *restrict i0 = im + i, *restrict i1 = i0 + h, *restrict i2 = i1 + h, *restrict i3 = i2 + h;
+        for (k = 0; k < h; k++) {
+            const float ar = r1[k] * c1[k] - i1[k] * s1[k], ai = r1[k] * s1[k] + i1[k] * c1[k];
+            const float br = r3[k] * c1[k] - i3[k] * s1[k], bi = r3[k] * s1[k] + i3[k] * c1[k];
+            const float x0 = r0[k] + ar, y0 = i0[k] + ai, x1 = r0[k] - ar, y1 = i0[k] - ai;
+            const float x2 = r2[k] + br, y2 = i2[k] + bi, x3 = r2[k] - br, y3 = i2[k] - bi;
+            const float cr = x2 * c2[k] - y2 * s2[k], ci = x2 * s2[k] + y2 * c2[k];
+            const float dr = x3 * c3[k] - y3 * s3[k], di = x3 * s3[k] + y3 * c3[k];
+            r0[k] = x0 + cr; i0[k] = y0 + ci; r2[k] = x0 - cr; i2[k] = y0 - ci;
+            r1[k] = x1 + dr; i1[k] = y1 + di; r3[k] = x1 - dr; i3[k] = y1 - di;
+        }
     }
 }
 
-void jch_init(Jch *c, JsdShared *s, double bin, double firstBin, double turn, float found)
+/* the powers in the spectrum of these JCH_FFT samples: a radix-2 transform, two of its four times two stages at a time */
+static void spectrum(float *power, const float *xr, const float *xi)
 {
-    jch_init_tables();
-    memset(c, 0, sizeof *c);
-    c->bin = c->foundBin = bin;
-    c->found = found;
-    c->firstBin = firstBin;
-    c->turn = turn;
-    c->jsd = jsd_new(s);
+    enum { Q = JCH_FFT / 4 };
+    float re[JCH_FFT], im[JCH_FFT];
+    const float c = fftC[3], s = fftS[3];
+    int i;
+    for (i = 0; i < Q; i++) {                                  /* the first two, from every fourth sample on */
+        const float ar = xr[i] + xr[i + 2 * Q], ai = xi[i] + xi[i + 2 * Q], br = xr[i] - xr[i + 2 * Q], bi = xi[i] - xi[i + 2 * Q];
+        const float cr = xr[i + Q] + xr[i + 3 * Q], ci = xi[i + Q] + xi[i + 3 * Q];
+        const float dr = xr[i + Q] - xr[i + 3 * Q], di = xi[i + Q] - xi[i + 3 * Q];
+        const float tr = dr * c - di * s, ti = dr * s + di * c;
+        float *r = re + 4 * fftRev[i], *m = im + 4 * fftRev[i];
+        r[0] = ar + cr; m[0] = ai + ci; r[2] = ar - cr; m[2] = ai - ci;
+        r[1] = br + tr; m[1] = bi + ti; r[3] = br - tr; m[3] = bi - ti;
+    }
+    join(re, im, 4);
+    join(re, im, 16);
+    join(re, im, 64);
+    for (i = 0; i < JCH_FFT; i++) power[i] = re[i] * re[i] + im[i] * im[i];
 }
 
-void jch_free(Jch *c) { jsd_free(c->jsd); }
+#define LEV_STEP 0.125f            /* nats per step of the scale of c->lev, which starts at 1e-12 */
+
+static int lev_of(float p)
+{
+    float v = (logf(p + 1e-12f) + 27.631f) * (1.0f / LEV_STEP);
+    return v < 0.0f ? 0 : (v > 255.0f ? 255 : (int)v);
+}
+
+static float power_of(int lev) { return expf(((float)lev + 0.5f) * LEV_STEP - 27.631f); }
 
 static float weight_at(double x)
 {
@@ -282,8 +318,8 @@ static float through_at(double x)
     return i <= (JCH_J + 12) * JCH_SUB ? through[i] : 0.0f;
 }
 
-/* the weights for a channel with neighbours: they change the sample's noise and what is left of the neighbours in it as
- * little as they can from the usual ones: the least of (a - a0)' M (a - a0) + a' Q a, with M the covariance of the noise in
+/* the weights of the bins in a sample. For a channel with neighbours they change the sample's noise and what is left of the neighbours
+ * in it as little as they can from the usual ones: the least of (a - a0)' M (a - a0) + a' Q a, with M the covariance of the noise in
  * the bins and Q that of the neighbours' signals, whose keying is some bins wide */
 static void shape(Jch *c)
 {
@@ -291,10 +327,11 @@ static void shape(Jch *c)
     static const double off[F] = { -2.4, -1.6, -0.8, 0.0, 0.8, 1.6, 2.4 }, part[F] = { 0.03, 0.15, 0.6, 1.0, 0.6, 0.15, 0.03 };
     double M[N][N], b[N], a0[N], sum = 0.0, was = 0.0, now = 0.0, gain = 0.0, gain0 = 0.0;
     int k0 = (int)floor(c->bin + 0.5), i, j, k, f;
+    for (i = 0; i < N; i++) c->w[i] = weight_at(k0 + i - JCH_J - c->bin);
     if (!c->nNear || c->mirror) return;
     for (f = 0; f < F; f++) sum += part[f] * response_at(off[f]) * response_at(off[f]);
     for (i = 0; i < N; i++) {
-        a0[i] = weight_at(k0 + i - JCH_J - c->bin);
+        a0[i] = c->w[i];
         for (j = 0; j < N; j++) M[i][j] = noiseCorr[abs(i - j)] + (i == j ? 1e-4 : 0.0);
     }
     for (i = 0; i < N; i++) {
@@ -334,6 +371,22 @@ static void shape(Jch *c)
         c->nearThrough[k] = (float)r;
     }
 }
+
+void jch_init(Jch *c, JsdShared *s, double bin, double firstBin, double turn, float found)
+{
+    jch_init_tables();
+    memset(c, 0, sizeof *c);
+    c->bin = c->foundBin = bin;
+    c->found = found;
+    c->firstBin = firstBin;
+    c->turn = turn;
+    c->quarterAt = 255;
+    c->quarter = power_of(255);
+    shape(c);
+    c->jsd = jsd_new(s);
+}
+
+void jch_free(Jch *c) { jsd_free(c->jsd); }
 
 float jch_skirt(float power, double away)
 {
@@ -400,22 +453,26 @@ static float side(const float *power, const float *reach, float most, int from, 
     return n < 4 && by > JCH_SKIRT * sum * (float)m ? -1.0f : sum * noiseGain;
 }
 
-#define LEV_STEP 0.125f            /* nats per step of the scale of c->lev, which starts at 1e-12 */
-
-static int lev_of(float p)
+/* takes a sample's power into the channel's distribution, in place of the oldest one's, and finds the power that a quarter of its
+ * samples are below, which is never far from where it was */
+static void take_level(Jch *c, float power)
 {
-    float v = (logf(p + 1e-12f) + 27.631f) * (1.0f / LEV_STEP);
-    return v < 0.0f ? 0 : (v > 255.0f ? 255 : (int)v);
-}
-
-static float power_of(int lev) { return expf(((float)lev + 0.5f) * LEV_STEP - 27.631f); }
-
-/* the power that part q of the channel's recent samples are below */
-static float quantile(const Jch *c, float q)
-{
-    int i, n = 0, want = (int)(q * (float)c->nh) + 1;
-    for (i = 0; i < 255; i++) if ((n += c->hist[i]) >= want) break;
-    return power_of(i);
+    const int R = JCH_RING - 1, lev = lev_of(power);
+    int at = c->quarterAt, n = c->under, want;
+    if (c->nh == JCH_LEVEL_BACK + JCH_LOOK) {
+        const int old = c->lev[(c->t - c->nh) & R];
+        c->hist[old]--;
+        n -= old < at;
+    } else c->nh++;
+    c->lev[c->t & R] = (uint8_t)lev;
+    c->hist[lev]++;
+    n += lev < at;
+    want = (int)(0.25f * (float)c->nh) + 1;
+    while (n >= want) n -= c->hist[--at];
+    while (at < 255 && n + c->hist[at] < want) n += c->hist[at++];
+    if (at != c->quarterAt) c->quarter = power_of(at);
+    c->quarterAt = at;
+    c->under = n;
 }
 
 /* the power that a quarter of its samples are below in those of the frames from a to b in which a side has at least that much
@@ -433,25 +490,36 @@ static float quiet_quarter(const Jch *c, long a, long b, float loud)
     return power_of(i);
 }
 
-/* a side's mean noise from frame a to b, or further back if too few of these tell it */
-static float side_noise(const Jch *c, const float *ring, long a, long b)
+/* each side's mean noise from frame a to b, or further back if too few of these tell it; -1: none does */
+static void side_noise(const Jch *c, long a, long b, float *left, float *right)
 {
-    float sum = 0.0f;
-    long first = c->t - JCH_RING + 1;
-    int n = 0;
-    if (first < 0) first = 0;
-    for (; b >= first && (b >= a || n < JCH_NOISE_LEAST); b--)
-        if (ring[b & (JCH_RING - 1)] >= 0.0f) { sum += ring[b & (JCH_RING - 1)]; n++; }
-    return n ? sum / (float)n : -1.0f;
+    const int R = JCH_RING - 1;
+    const long first = c->t - JCH_RING + 1 > 0 ? c->t - JCH_RING + 1 : 0;
+    float l = 0.0f, r = 0.0f;
+    int nl = 0, nr = 0;
+    if (a < first) a = first;
+    for (; b >= a; b--) {
+        const float x = c->nl[b & R], y = c->nr[b & R];
+        if (x >= 0.0f) { l += x; nl++; }
+        if (y >= 0.0f) { r += y; nr++; }
+    }
+    for (; b >= first && (nl < JCH_NOISE_LEAST || nr < JCH_NOISE_LEAST); b--) {
+        const float x = c->nl[b & R], y = c->nr[b & R];
+        if (x >= 0.0f && nl < JCH_NOISE_LEAST) { l += x; nl++; }
+        if (y >= 0.0f && nr < JCH_NOISE_LEAST) { r += y; nr++; }
+    }
+    *left = nl ? l / (float)nl : -1.0f;
+    *right = nr ? r / (float)nr : -1.0f;
 }
 
 /* the noise power of a sample from frame a to b, as the bins beside the signal tell it. When there is a signal in these that is
  * not known yet, the channel's own samples stay quiet while it is loud */
 static float noise_beside(const Jch *c, long a, long b)
 {
-    float l = side_noise(c, c->nl, a, b), r = side_noise(c, c->nr, a, b);
-    float s = l < 0.0f ? r : (r < 0.0f ? l : (l * l + r * r) / (l + r + 1e-30f));   /* between two unlike sides, nearer to the higher */
-    if (s > JCH_ASIDE * quantile(c, 0.25f)) {
+    float l, r, s;
+    side_noise(c, a, b, &l, &r);
+    s = l < 0.0f ? r : (r < 0.0f ? l : (l * l + r * r) / (l + r + 1e-30f));   /* between two unlike sides, nearer to the higher */
+    if (s > JCH_ASIDE * c->quarter) {
         float most = JCH_ASIDE * quiet_quarter(c, a, b, 0.5f * s);
         if (most >= 0.0f && s > most) s = most;
     }
@@ -464,12 +532,12 @@ static float noise_around(const Jch *c, long d, long b)
     return noise_beside(c, d - JCH_NOISE_HALF, b < d + JCH_NOISE_HALF ? b : d + JCH_NOISE_HALF);
 }
 
-/* the same, but from the quiet part of the channel's own samples if that is louder, because the receiver's filter is narrower
+/* the same, given that, but from the quiet part of the channel's own samples if it is louder, because the receiver's filter is narrower
  * than the space between those bins: they are key up at least a third of the time. In digital silence there are only rounding
  * errors, in which no signal is to be found: there it is the least there can be */
-static float noise_near(const Jch *c, long d, long b)
+static float noise_near(const Jch *c, float around)
 {
-    float s = noise_around(c, d, b), own = quantile(c, 0.25f) * (1.0f / JCH_OWN_Q);
+    float s = around, own = c->quarter * (1.0f / JCH_OWN_Q);
     if (s < own) s = own;
     return s > c->least ? s : c->least;
 }
@@ -495,65 +563,67 @@ static int is_inside(const Jch *c, float at)
     return bin >= JCH_LINE_EDGE && bin <= N_BINS - 1 - JCH_LINE_EDGE;
 }
 
-/* the spectrum of these n samples as they would be if the carrier did not drift: of the slope that is here, frame number mid keeps
- * its phase and frequency */
-static void bent_spectrum(JchCpx *x, const JchCpx *y, int n, int mid, float slope)
+/* the powers in the spectrum of these n samples as they would be if the carrier did not drift: of the slope that is here, frame number
+ * mid keeps its phase and frequency. What follows the n samples is 0 */
+static void bent_spectrum(float *power, const float *yr, const float *yi, int n, int mid, float slope)
 {
+    enum { MOST = (JCH_LINE_BACK + JCH_LOOK + 1 + 7) / 8 * 8 };
     const float co = cosf(slope), si = -sinf(slope);
-    float wr = 1.0f, wi = 0.0f, vr = cosf(0.5f * slope), vi = -sinf(0.5f * slope), t;
+    float turnR[JCH_LINE_BACK + MOST] = { 0.0f }, turnI[JCH_LINE_BACK + MOST] = { 0.0f }, xr[JCH_FFT] = { 0.0f }, xi[JCH_FFT] = { 0.0f };
+    float *tr = turnR + JCH_LINE_BACK, *ti = turnI + JCH_LINE_BACK, t;
+    float wr = 1.0f, wi = 0.0f, vr = cosf(0.5f * slope), vi = -sinf(0.5f * slope);
     int k, i;
+    if (slope == 0.0f) { spectrum(power, yr, yi); return; }
     for (k = 0; k <= mid || mid + k < n; k++) {                /* w: the turn of the samples k away, -slope k^2 / 2 */
-        for (i = mid - k; i <= mid + k; i += k ? 2 * k : 1) {
-            if (i < 0 || i >= n) continue;
-            x[i].re = y[i].re * wr - y[i].im * wi;
-            x[i].im = y[i].re * wi + y[i].im * wr;
-        }
+        tr[k] = tr[-k] = wr;
+        ti[k] = ti[-k] = wi;
         t = wr * vr - wi * vi; wi = wr * vi + wi * vr; wr = t;
         t = vr * co - vi * si; vi = vr * si + vi * co; vr = t;
     }
-    memset(x + n, 0, (size_t)(JCH_FFT - n) * sizeof *x);
-    fft(x);
+    tr -= mid; ti -= mid;
+    for (i = 0; i < MOST; i++) {
+        xr[i] = yr[i] * tr[i] - yi[i] * ti[i];
+        xi[i] = yr[i] * ti[i] + yi[i] * tr[i];
+    }
+    spectrum(power, xr, xi);
 }
-
-static float power_at(const JchCpx *x, int i) { i &= JCH_FFT - 1; return x[i].re * x[i].re + x[i].im * x[i].im; }
 
 typedef struct { float at, power, best, slope; } Line;   /* its place in steps of the spectrum, its power, that times its chance */
 
-static Line best_line(const JchCpx *y, int n, int mid, float slope, const float *chance)
+static Line best_line(const float *power, float slope, const float *chance)
 {
-    JchCpx x[JCH_FFT];
-    Line q = { 0.0f, 0.0f, -1.0f, slope };
-    float l, r, m;
+    Line q = { 0.0f, 0.0f, 0.0f, slope };
+    float p[JCH_FFT], l, r, m;
     int i, k = 0;
-    bent_spectrum(x, y, n, mid, slope);
-    for (i = 0; i < JCH_FFT; i++) {
-        float p = power_at(x, i) * chance[i];
-        if (p > q.best) { q.best = p; k = i; }
-    }
-    l = sqrtf(power_at(x, k - 1) * chance[(k - 1) & (JCH_FFT - 1)]); r = sqrtf(power_at(x, k + 1) * chance[(k + 1) & (JCH_FFT - 1)]);
+    for (i = 0; i < JCH_FFT; i++) p[i] = power[i] * chance[i];
+    q.best = filt_highest(p, JCH_FFT);
+    while (k < JCH_FFT - 1 && p[k] != q.best) k++;
+    l = sqrtf(p[(k - 1) & (JCH_FFT - 1)]); r = sqrtf(p[(k + 1) & (JCH_FFT - 1)]);
     m = l - 2.0f * sqrtf(q.best) + r;
     q.at = (float)(k < JCH_FFT / 2 ? k : k - JCH_FFT) + (m < 0.0f ? 0.5f * (l - r) / m : 0.0f);
-    q.power = power_at(x, k);
+    q.power = power[k];
     return q;
 }
 
 /* whether the amplitude of line o, with another slope than q, is higher by that part and that much. Its chance does not count here:
  * of a mark or two every slope makes the same line, and it would be taken for having that where it was expected; and with the wrong
  * slope so far, that is far from where the right one has it */
-static int is_sharper(const Line *o, const Line *q, float part, float much)
+static int is_sharper(float amplitude, const Line *q, float part, float much)
 {
-    return sqrtf(o->power) > sqrtf(q->power) * (1.0f + part) + much;
+    return amplitude > sqrtf(q->power) * (1.0f + part) + much;
 }
 
 /* the carrier's offset from c->bin at frame d, from the spectrum of the samples near it, and how fast it drifts: with the right
- * slope the line is sharpest. If it is not sharp one next to that so far is tried at every look, and some farther away, all in turn */
-static void find_line(Jch *c, long d)
+ * slope the line is sharpest. If it is not sharp one next to that so far is tried at every look, and some farther away, all in turn.
+ * noise: noise_near there */
+static void find_line(Jch *c, long d, float noise)
 {
-    JchCpx y[JCH_LINE_BACK + JCH_LOOK + 1];
-    float chance[JCH_FFT], noise, all, prev = c->lineNow * JCH_FFT / (float)FE_TWO_PI, h1 = 0.0f, h2 = 0.0f, in = 0.0f;
+    float yr[JCH_FFT] = { 0.0f }, yi[JCH_FFT] = { 0.0f }, power[JCH_FFT], chance[JCH_FFT];
+    float all, prev = c->lineNow * JCH_FFT / (float)FE_TWO_PI, h1 = 0.0f, h2 = 0.0f, in = 0.0f;
     const float sd = JCH_LINE_HZ * (1.0f + (float)(c->quiet < 300 ? c->quiet : 300) / 100.0f) *
                      (float)(JCH_FFT * FE_HOP_SAMPLES / (double)FE_SAMPLE_RATE);
     const float far = JCH_LINE_FAR * (float)(JCH_FFT * FE_HOP_SAMPLES / (double)FE_SAMPLE_RATE), other = d ? JCH_LINE_ELSE : JCH_LINE_ELSE0;
+    const int inside = is_inside(c, -JCH_FFT / 2) && is_inside(c, JCH_FFT / 2);
     long a = d - JCH_LINE_BACK, b = c->t - 1, u;
     int i, n, mid;
     Line q, o;
@@ -561,26 +631,23 @@ static void find_line(Jch *c, long d)
     n = (int)(b - a) + 1;
     mid = (int)(d - a);
     for (u = a; u <= b; u++) {
-        const float h = u <= d ? 1.0f - 0.8f * (float)(d - u) / JCH_LINE_BACK : 1.0f - 0.8f * (float)(u - d) / (float)(JCH_LOOK + 1);
-        y[u - a].re = c->y[u & (JCH_RING - 1)].re * h;
-        y[u - a].im = c->y[u & (JCH_RING - 1)].im * h;
+        const float h = shade[u - d + JCH_LINE_BACK], re = c->y[u & (JCH_RING - 1)].re * h, im = c->y[u & (JCH_RING - 1)].im * h;
+        yr[u - a] = re;
+        yi[u - a] = im;
         h1 += h; h2 += h * h;
-        in += sqrtf(y[u - a].re * y[u - a].re + y[u - a].im * y[u - a].im);
+        in += sqrtf(re * re + im * im);
     }
     for (i = 0; i < JCH_FFT; i++) {
         float at = (float)(i < JCH_FFT / 2 ? i : i - JCH_FFT), f = at - prev;
         chance[i] = expf(-0.5f * f * f / (sd * sd));
         if (chance[i] < other && fabsf(f) < far && !is_near(c, at, fabsf(f))) chance[i] = other;
-        if (!is_inside(c, at)) chance[i] = 0.0f;
+        if (!inside && !is_inside(c, at)) chance[i] = 0.0f;
     }
-    if (c->found > 0.0f) {                                     /* what cannot be the signal the channel was made for */
-        JchCpx x[JCH_FFT];
-        bent_spectrum(x, y, n, mid, c->slope);
+    bent_spectrum(power, yr, yi, n, mid, c->slope);
+    if (c->found > 0.0f)                                       /* what cannot be the signal the channel was made for */
         for (i = 0; i < JCH_FFT; i++)
-            if (!is_found(c, (float)(i < JCH_FFT / 2 ? i : i - JCH_FFT), power_at(x, i) / (h1 * h1))) chance[i] = 0.0f;
-    }
-    q = best_line(y, n, mid, c->slope, chance);
-    noise = noise_near(c, d, b);
+            if (!is_found(c, (float)(i < JCH_FFT / 2 ? i : i - JCH_FFT), power[i] / (h1 * h1))) chance[i] = 0.0f;
+    q = best_line(power, c->slope, chance);
     all = noise_beside(c, a, b);                               /* there may have been more of it before, or be soon */
     noise = (all > noise ? all : noise) * h2;
     if (q.best <= JCH_LINE_MIN * noise) {                      /* nothing there */
@@ -594,20 +661,30 @@ static void find_line(Jch *c, long d)
         const float amp = sqrtf(noise);
         float s = c->slope + (++c->looks & 1 ? JCH_SLOPE : -JCH_SLOPE);
         Line p = { 0.0f, 0.0f, 0.0f, 0.0f };                   /* the best of those farther away */
+        in *= 1.01f;                                           /* no line is higher than all samples in phase, whatever the rounding */
         if (fabsf(s) <= JCH_SLOPE_MOST) {
             const int less = fabsf(s) < fabsf(c->slope);       /* it takes more to say that there is a slope than that there is less */
-            o = best_line(y, n, mid, s, chance);
-            if (is_sharper(&o, &q, less ? 0.0f : JCH_SLOPE_PART, less ? 0.0f : JCH_SLOPE_MIN * amp)) q = o;
+            const float part = less ? 0.0f : JCH_SLOPE_PART, much = less ? 0.0f : JCH_SLOPE_MIN * amp;
+            if (is_sharper(in, &q, part, much)) {
+                bent_spectrum(power, yr, yi, n, mid, s);
+                o = best_line(power, s, chance);
+                if (is_sharper(sqrtf(o.power), &q, part, much)) q = o;
+            }
         }
         for (i = c->wins ? -1 : 0; i < JCH_SLOPE_TRIES && most; i++) {     /* -1: the one that was better at the last look */
+            int sharper = is_sharper(in, &q, JCH_SLOPE_ELSE, JCH_SLOPE_ELSE_MIN * amp);
             if (i >= 0) {
                 s = (float)(2 * c->tried - most) * JCH_SLOPE;
                 c->tried = (c->tried + 1) % (most + 1);
                 if (c->wins && s == c->other) continue;
             } else s = c->other;
             if (fabsf(s - c->slope) < 1.5f * JCH_SLOPE) { if (i < 0) c->wins = 0; continue; }
-            o = best_line(y, n, mid, s, chance);
-            if (!is_sharper(&o, &q, JCH_SLOPE_ELSE, JCH_SLOPE_ELSE_MIN * amp)) { if (i < 0) c->wins = 0; }
+            if (sharper) {
+                bent_spectrum(power, yr, yi, n, mid, s);
+                o = best_line(power, s, chance);
+                sharper = is_sharper(sqrtf(o.power), &q, JCH_SLOPE_ELSE, JCH_SLOPE_ELSE_MIN * amp);
+            }
+            if (!sharper) { if (i < 0) c->wins = 0; }
             else if (i < 0) { c->wins++; p = o; }
             else if (!c->wins || o.power > p.power) { c->wins = 1; c->other = s; p = o; }
         }
@@ -620,34 +697,30 @@ static void find_line(Jch *c, long d)
 
 /* another station may answer, on another pitch. When the first mark after a pause is about to be decoded, the spectrum of what
  * has been heard since tells where it is, and the channel turns to it at once */
-static void other_line(Jch *c, long d)
+static void other_line(Jch *c, long d, float noise)
 {
     const int R = JCH_RING - 1;
     const float hz = (float)(JCH_FFT * FE_HOP_SAMPLES / (double)FE_SAMPLE_RATE), prev = c->line * JCH_FFT / (float)FE_TWO_PI;
     long s = d + 2, u;                                         /* the frame in which it may begin */
-    float noise, quiet, best = 0.0f, here = 0.0f, off = 0.0f, n;
-    JchCpx x[JCH_FFT];
+    float quiet, best = 0.0f, here = 0.0f, off = 0.0f, n, xr[JCH_FFT] = { 0.0f }, xi[JCH_FFT] = { 0.0f }, power[JCH_FFT];
     int i, k = 0;
     if (s < JCH_OTHER_PAUSE + 2 || c->t - s < JCH_OTHER_LEAST) return;
-    noise = noise_near(c, d, c->t - 1);
     if (c->p3[(s + 1) & R] < 6.0f * noise || c->p3[s & R] < 3.0f * noise) return;
     quiet = 0.1f * c->p3[(s + 1) & R];
     if (quiet < 3.5f * noise) quiet = 3.5f * noise;
     for (u = s - JCH_OTHER_PAUSE - 1; u < s - 1; u++) if (c->p3[u & R] > quiet) return;
-    memset(x, 0, sizeof x);
-    for (u = s - 1; u < c->t; u++) x[u - s + 1] = c->y[u & R];
+    for (u = s - 1; u < c->t; u++) { xr[u - s + 1] = c->y[u & R].re; xi[u - s + 1] = c->y[u & R].im; }
     n = (float)(c->t - s + 1);
-    fft(x);
+    spectrum(power, xr, xi);
     for (i = 0; i < JCH_FFT; i++) {
-        float at = (float)(i < JCH_FFT / 2 ? i : i - JCH_FFT), f = fabsf(at - prev), p = x[i].re * x[i].re + x[i].im * x[i].im;
+        float at = (float)(i < JCH_FFT / 2 ? i : i - JCH_FFT), f = fabsf(at - prev), p = power[i];
         if (f < JCH_OTHER_AWAY * hz && p > here) here = p;
         if (f < JCH_LINE_FAR * hz && p > best && is_inside(c, at) && !is_near(c, at, f)) { best = p; k = i; }
     }
     if (best < JCH_OTHER_MIN * noise * n || here > JCH_OTHER_PART * best) return;
     if (c->found > 0.0f && !is_found(c, (float)(k < JCH_FFT / 2 ? k : k - JCH_FFT), best / (n * n))) return;
     {
-        const JchCpx *a = &x[(k + JCH_FFT - 1) % JCH_FFT], *b = &x[(k + 1) % JCH_FFT];
-        float l = sqrtf(a->re * a->re + a->im * a->im), r = sqrtf(b->re * b->re + b->im * b->im), q = l - 2 * sqrtf(best) + r;
+        float l = sqrtf(power[(k + JCH_FFT - 1) % JCH_FFT]), r = sqrtf(power[(k + 1) % JCH_FFT]), q = l - 2 * sqrtf(best) + r;
         if (q < 0.0f) off = 0.5f * (l - r) / q;
     }
     c->line = c->lineNow = ((float)(k < JCH_FFT / 2 ? k : k - JCH_FFT) + off) * (float)FE_TWO_PI / JCH_FFT;
@@ -705,25 +778,26 @@ float jch_turning(const Jch *c)
 static void decode(Jch *c, long d)
 {
     const int R = JCH_RING - 1;
-    long a = d - JCH_LEVEL_BACK, b = c->t - 1, u;
-    float top = 0.0f, noise = noise_near(c, d, c->t - 1), quiet, peak, co, si;
+    const long a = d - JCH_LEVEL_BACK > 0 ? d - JCH_LEVEL_BACK : 0, b = c->t - 1;
+    const float around = noise_around(c, d, b);
+    float top, noise = noise_near(c, around), quiet, peak, co, si;
     JchCpx q;
     double ph;
     c->lineNow += c->slope;
     c->line += c->slope;
     if (d == 0) {                                               /* the first estimate, from all there is */
         c->lineNow = 0.0f;
-        find_line(c, d);
+        find_line(c, d, noise);
         c->line = c->lineNow;
         recentre(c, d);
     } else {
-        if (d % JCH_LINE_EVERY == 0) find_line(c, d);
-        other_line(c, d);
+        if (d % JCH_LINE_EVERY == 0) find_line(c, d, noise);
+        other_line(c, d, noise);
         if (fabs(c->line) > FE_TWO_PI * c->turn * 0.5) recentre(c, d);
     }
     q = c->y[d & R];
-    if (a < 0) a = 0;
-    for (u = a; u <= b; u++) if (c->p3[u & R] > top) top = c->p3[u & R];
+    top = filt_highest(c->p3 + (a & R), (a & R) <= (b & R) ? (int)(b - a) + 1 : JCH_RING - (int)(a & R));
+    if ((a & R) > (b & R)) { const float more = filt_highest(c->p3, (int)(b & R) + 1); if (more > top) top = more; }
     quiet = noise;
     if (c->crash[d & R] > 1.0f) {
         float l = c->nl[d & R], r = c->nr[d & R], x = noise * c->crash[d & R];
@@ -742,7 +816,7 @@ static void decode(Jch *c, long d)
     if (c->fine > FE_TWO_PI) c->fine -= FE_TWO_PI; else if (c->fine < -FE_TWO_PI) c->fine += FE_TWO_PI;
     ph = -c->fine;
     co = (float)cos(ph); si = (float)sin(ph);
-    c->narrow += JCH_NARROW_IIR * ((noise_around(c, d, c->t - 1) < quiet ? 1.0f : 0.0f) - c->narrow);
+    c->narrow += JCH_NARROW_IIR * ((around < quiet ? 1.0f : 0.0f) - c->narrow);
     jsd_set_hum(c->jsd, JCH_HUM + (JCH_HUM_NARROW - JCH_HUM) * c->narrow);
     jsd_step(c->jsd, q.re * co - q.im * si, q.re * si + q.im * co, noise, top);
     c->z2 = (q.re * q.re + q.im * q.im) / noise;
@@ -766,47 +840,69 @@ static void decode(Jch *c, long d)
 
 float jch_band(JchBand *b, const float *power)
 {
-    float v[N_BINS], f, a = b->t < 32 ? 1.0f / (float)(b->t + 1) : 1.0f / 32.0f;
-    float top = 0.0f;
-    int i, n = 0;
-    for (i = 0; i < N_BINS; i++) if (power[i] > top) top = power[i];
+    const float c = 1.0f / 0.69f;                               /* 0.69: the median of an exponential distribution */
+    const float a = b->t < 32 ? 1.0f / (float)(b->t + 1) : 1.0f / 32.0f, least = JCH_CRASH_TOP * filt_highest(power, N_BINS);
+    float over[N_BINS], p[N_BINS], was[N_BINS], f;
+    int i, n = 0, high = 0;
+    memcpy(p, power, sizeof p);
+    memcpy(was, b->usual, sizeof was);
     for (i = 0; i < N_BINS; i++) {
-        float u = b->usual[i], p = power[i];
-        if (u > VAIL_TUNE_POWER_FLOOR) v[n++] = p / (u > JCH_CRASH_TOP * top ? u : JCH_CRASH_TOP * top);
-        if (b->t > 8 && p > 4.0f * u) p = 4.0f * u;             /* a crash or a mark does not become usual at once */
-        b->usual[i] = u + a * (p - u) + VAIL_TUNE_POWER_FLOOR * 1e-3f;
+        over[i] = p[i] / (was[i] > least ? was[i] : least);
+        n += was[i] > VAIL_TUNE_POWER_FLOOR;
+        high += (was[i] > VAIL_TUNE_POWER_FLOOR) & (over[i] * c > JCH_CRASH_MIN);
     }
+    if (b->t > 8)                                               /* a crash or a mark does not become usual at once */
+        for (i = 0; i < N_BINS; i++) p[i] = p[i] > 4.0f * was[i] ? 4.0f * was[i] : p[i];
+    for (i = 0; i < N_BINS; i++) was[i] = was[i] + a * (p[i] - was[i]) + VAIL_TUNE_POWER_FLOOR * 1e-3f;
     b->t++;
-    if (n < N_BINS / 2 || b->t < 8) return 1.0f;
-    f = filt_select(v, n, n / 2) * (1.0f / 0.69f);              /* 0.69: the median of an exponential distribution */
+    if (n < N_BINS / 2 || b->t < 8 || high < n - n / 2) { memcpy(b->usual, was, sizeof was); return 1.0f; }
+    for (i = n = 0; i < N_BINS; i++) if (b->usual[i] > VAIL_TUNE_POWER_FLOOR) over[n++] = over[i];
+    memcpy(b->usual, was, sizeof was);
+    f = filt_select(over, n, n / 2) * c;
     return f > JCH_CRASH_MIN ? 1.0f + JCH_CRASH * (f - 1.0f) : 1.0f;
 }
 
-/* a channel's sample at a frequency in bins, with the usual weights or those given */
-static JchCpx sample_at(const float *bins, double at, const float *w)
+/* a channel's sample: the bins from k0 - JCH_J to k0 + JCH_J with their weights */
+static JchCpx sample_of(const float *bins, int k0, const float *w)
 {
-    int k0 = (int)floor(at + 0.5), j;
+    const int from = k0 < JCH_J ? JCH_J - k0 : 0, to = k0 + JCH_J < N_BINS ? 2 * JCH_J : N_BINS - 1 - k0 + JCH_J;
     JchCpx y = { 0.0f, 0.0f };
-    for (j = -JCH_J; j <= JCH_J; j++) {
-        int k = k0 + j;
-        float x;
-        if (k < 0 || k >= N_BINS) continue;
-        x = w ? w[j + JCH_J] : weight_at(k - at);
-        y.re += x * bins[2 * k]; y.im += x * bins[2 * k + 1];
-    }
+    int j;
+    bins += 2 * (k0 - JCH_J);
+    for (j = from; j <= to; j++) { y.re += w[j] * bins[2 * j]; y.im += w[j] * bins[2 * j + 1]; }
     return y;
 }
 
-/* FE's bin at a frequency between the bins */
+/* the same at any frequency in bins, with the usual weights */
+static JchCpx sample_at(const float *bins, double at)
+{
+    const int k0 = (int)floor(at + 0.5);
+    float w[2 * JCH_J + 1];
+    int j;
+    for (j = 0; j <= 2 * JCH_J; j++) w[j] = weight_at(k0 + j - JCH_J - at);
+    return sample_of(bins, k0, w);
+}
+
+enum { TAPS = 2 * JCH_S + 1 };
+
+/* the weights that give FE's bin at a frequency between the bins, of the TAPS from the one that it returns on */
+static int taps_at(double at, float *w)
+{
+    const int k0 = (int)floor(at + 0.5) - JCH_S;
+    int q[TAPS], j;
+    for (j = 0; j < TAPS; j++) q[j] = (int)(fabs(k0 + j - at) * JCH_SUB + 0.5);
+    for (j = 0; j < TAPS; j++) w[j] = same[q[j]];
+    return k0;
+}
+
 static JchCpx bin_at(const float *bins, double at)
 {
-    int k0 = (int)floor(at + 0.5), k;
+    float w[TAPS];
+    const int k0 = taps_at(at, w), from = k0 < 0 ? -k0 : 0, to = k0 + TAPS < N_BINS ? TAPS : N_BINS - k0;
     JchCpx x = { 0.0f, 0.0f };
-    for (k = k0 - JCH_S; k <= k0 + JCH_S; k++) {
-        int q = (int)(fabs(k - at) * JCH_SUB + 0.5);
-        if (k < 0 || k >= N_BINS || q > (JCH_S + 1) * JCH_SUB) continue;
-        x.re += same[q] * bins[2 * k]; x.im += same[q] * bins[2 * k + 1];
-    }
+    int j;
+    bins += 2 * k0;
+    for (j = from; j < to; j++) { x.re += w[j] * bins[2 * j]; x.im += w[j] * bins[2 * j + 1]; }
     return x;
 }
 
@@ -844,22 +940,50 @@ static float step_of(const float *bins, double at, JchCpx s, float noise)
     return low > 0.0f ? low * (float)(JCH_EDGE_AT * JCH_EDGE_AT) / edgeBin : 0.0f;
 }
 
-void jch_beside(const Jch *c, const float *bins, int first, int last, float *out)
+/* as take_off, for all bins at once. The image of bin k is at 2 at - k: for all of them as far from the bins around it, so that the same
+ * weights make them all */
+void jch_beside(const Jch *c, const float *bins, float *out)
 {
-    double at = jch_bin(c);
-    JchCpx s = bin_at(bins, at);
-    float noise = c->noiseNow / noiseGain, step;
-    int k;
+    const double at = jch_bin(c);
+    const JchCpx s = bin_at(bins, at);
+    const float noise = c->noiseNow / noiseGain, ps = s.re * s.re + s.im * s.im;
+    float step, w[TAPS], ur, ui, backR[N_BINS + TAPS - 1], backI[N_BINS + TAPS - 1], re[N_BINS] = { 0.0f }, im[N_BINS] = { 0.0f };
+    float steady[N_BINS] = { 0.0f }, power[N_BINS];
+    int first, i, j, k, lo, hi;
     if (noise <= 0.0f) return;
     step = JCH_EDGE * edgeBin * step_of(bins, at, s, noise);
-    for (k = first; k <= last; k++) {
-        double d = k - at;
-        JchCpx y;
-        if (k < 0 || k >= N_BINS || fabs(d) < 1.0) continue;
-        y.re = bins[2 * k]; y.im = bins[2 * k + 1];
-        (void)take_off(&y, s, bin_at(bins, at - d), (float)response_at(d), step / (float)(d * d), noise);
-        out[k] = y.re * y.re + y.im * y.im;
+    lo = (int)at - JCH_J - 26; hi = (int)at + JCH_J + 27;      /* the carrier leaves nothing in the bins beyond these */
+    if (lo < 0) lo = 0;
+    if (hi > N_BINS - 1) hi = N_BINS - 1;
+    for (k = lo; k <= hi; k++) steady[k] = (float)response_at(k - at);
+    if (step <= 0.0f || ps <= 0.0f) {                          /* there is no keying to be taken off */
+        for (k = lo; k <= hi; k++) {
+            const float a = bins[2 * k] - steady[k] * s.re, b = bins[2 * k + 1] - steady[k] * s.im;
+            if (fabs(k - at) >= 1.0) out[k] = a * a + b * b;
+        }
+        return;
     }
+    first = taps_at(2.0 * at, w) + TAPS - 1;                   /* bin 0's last one; back: from there downwards */
+    for (i = 0; i < N_BINS + TAPS - 1; i++) {
+        k = first - i;
+        backR[i] = k >= 0 && k < N_BINS ? bins[2 * k] : 0.0f;
+        backI[i] = k >= 0 && k < N_BINS ? bins[2 * k + 1] : 0.0f;
+    }
+    for (j = 0; j < TAPS; j++) {
+        const float x = w[j], *r = backR + TAPS - 1 - j, *q = backI + TAPS - 1 - j;
+        for (k = 0; k < N_BINS; k++) { re[k] += x * r[k]; im[k] += x * q[k]; }
+    }
+    ur = (s.re * s.re - s.im * s.im) / ps; ui = 2.0f * s.re * s.im / ps;
+    for (k = 0; k < N_BINS; k++) {
+        const double d = k - at;
+        const float most = step / (float)(d * d), a = steady[k] * s.re, b = steady[k] * s.im;
+        const float yr = bins[2 * k] - a, yi = bins[2 * k + 1] - b, ir = re[k] - a, ii = im[k] - b;
+        const float x = ir * ir + ii * ii - noise, y = x > most ? most : x, rest = x > most ? noise + (x - most) : noise;
+        const float g = ((y > 0.0f) & (y <= JCH_UNLIKE * (yr * yr + yi * yi + noise))) ? y / (y + rest) : 0.0f;
+        const float zr = yr - g * (ur * ir + ui * ii), zi = yi - g * (ui * ir - ur * ii);
+        power[k] = zr * zr + zi * zi;
+    }
+    for (k = 0; k < N_BINS; k++) out[k] = fabs(k - at) >= 1.0 ? power[k] : out[k];
 }
 
 void jch_frame(Jch *c, const float *bins, const float *power, float crash, float least)
@@ -891,18 +1015,18 @@ void jch_frame(Jch *c, const float *bins, const float *power, float crash, float
                     reach[i] += d < JCH_KEEP_OFF ? 1e30f : (float)(r * r) * ps + edge / (float)(d * d);
                 }
         }
-        y = sample_at(bins, c->bin, c->nNear && !c->mirror ? c->w : NULL);
+        y = sample_of(bins, k0, c->w);
         nl = side(power, j && most > 0.0f ? reach : NULL, most, k0 - JCH_NOISE_OUT, k0 - JCH_NOISE_IN);
         nr = side(power, j && most > 0.0f ? reach : NULL, most, k0 + JCH_NOISE_IN, k0 + JCH_NOISE_OUT);
         if (c->nNear && !c->mirror) { if (nl > 0.0f) nl *= c->wNoise; if (nr > 0.0f) nr *= c->wNoise; }
         c->nl[t & R] = nl; c->nr[t & R] = nr;
-        c->noiseNow = noise_near(c, t, t);
+        c->noiseNow = noise_near(c, noise_around(c, t, t));
         if (c->nNear && c->noiseNow > 0.0f) {
             float more = 0.0f;
             for (j = 0; j < c->nNear; j++) {
                 float d = (float)(c->nearBin[j] - c->bin), e = edgeSample * step[j] / (d * d);
                 if (c->mirror && c->nearImage[j]) {
-                    more += take_off(&y, s[j], sample_at(bins, c->bin + 2.0 * d, NULL), c->nearThrough[j], JCH_EDGE * e, c->noiseNow);
+                    more += take_off(&y, s[j], sample_at(bins, c->bin + 2.0 * d), c->nearThrough[j], JCH_EDGE * e, c->noiseNow);
                 } else {                                       /* what it leaves at an edge can only be reckoned with */
                     float a = c->nearThrough[j] * s[j].re, b = c->nearThrough[j] * s[j].im;
                     y.re -= a; y.im -= b;
@@ -927,9 +1051,7 @@ void jch_frame(Jch *c, const float *bins, const float *power, float crash, float
         if (t > 0) { s += p->re * p->re + p->im * p->im; c->p3[(t - 1) & R] = s / 2; }
         if (t > 1) c->p3[(t - 1) & R] = (s + o->re * o->re + o->im * o->im) / 3;
     }
-    if (c->nh == JCH_LEVEL_BACK + JCH_LOOK) c->hist[c->lev[(t - c->nh) & R]]--; else c->nh++;
-    c->lev[t & R] = (uint8_t)lev_of(c->y[t & R].re * c->y[t & R].re + c->y[t & R].im * c->y[t & R].im);
-    c->hist[c->lev[t & R]]++;
+    take_level(c, c->y[t & R].re * c->y[t & R].re + c->y[t & R].im * c->y[t & R].im);
     c->t = ++t;
     d = t - 1 - JCH_LOOK;
     if (d >= 0) decode(c, d);

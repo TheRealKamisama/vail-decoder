@@ -111,12 +111,24 @@ that is heard while the key is up may be another station.
 After 3 dots of silence a hypothesis may end the transmission. The next one may start afresh in speed, level and ways, at a price. So a
 weak station that answers a strong one on the same pitch is read with its own level. The end of an over is written as two spaces.
 
+### What hypotheses share
+
+Most hypotheses hear the same and differ in what they have read. So what each one knows is kept in three parts: what it is worth and what
+it reads (28 bytes), the sender's timing (160 bytes), and the carrier with the segment that runs (164 bytes). Those that have learned the
+same from the same elements have a timing in common, or a carrier, and a step is worked out once for each carrier instead of for each
+hypothesis. With two clear stations, 151 hypotheses share 32 carriers and 39 timings on average; at −13 dB, 383 share 203 and 206.
+
+Nothing is set aside for the 3000 hypotheses there may be. All arrays grow with what is needed, and every 11 s a channel gives back what it
+has far too much of, as after its first moments, when every speed is still open. If there is no memory for more, decoding goes on with the
+hypotheses there is room for; without any for a step's work, that step is passed over.
+
 ## The language model
 
 `LNG` (`src/lng.c`, table made by `tools/lnggen.py`) says how likely each character is after the text so far. It is a mixture of
 
-- a character model that looks back up to six characters, cut down to 79,000 entries (310 KB), trained on synthetic traffic
-  (`tools/cwtext.py`: QSOs, contests, nets, telegrams) and the letters of public-domain books;
+- a character model that looks back up to six characters, cut down to 79,000 entries (310 KB, and 134 KB of memory to find the way
+  about in them), trained on synthetic traffic (`tools/cwtext.py`: QSOs, contests, nets, telegrams) and the letters of public-domain
+  books;
 - a model of the word's shape only (letter, digit, slash, stop), which is what callsigns, reports and serial numbers have in common.
 
 The books are Project Gutenberg's numbers 1661, 308, 36, 74, 1342, 844, 2701, 120, 215, 98, 345, 5200, 1184, 205, 3825 and 2852. Only
@@ -182,22 +194,25 @@ included, except in the first row:
 
 | | Joint decoder | Old decoder |
 | --- | ---: | ---: |
-| an engine that is fed noise (an empty slice of an I/Q band) | 1420× | 15800× |
-| noise | 340× | 680× |
-| two stations, clear (20 and 25 WPM) | 76× | 151× |
-| six stations | 26× | 56× |
-| memory, engine that hears nothing | 0.93 MB | 0.10 MB |
-| memory, for each channel | 4.8 MB | 0.24 MB |
+| an engine that is fed noise (an empty slice of an I/Q band) | 12,900× | 18,500× |
+| noise | 850× | 900× |
+| two stations, clear (20 and 25 WPM) | 240× | 170× |
+| six stations | 80× | 60× |
+| memory, engine that hears nothing | 0.56 MB | 0.1 MB |
+| memory with two stations, on average and at most | 1.0, 1.5 MB | 0.7, 1.5 MB |
+| memory with six stations | 1.5, 2.0 MB | 1.3, 1.7 MB |
+| memory with one station at −13 dB | 1.8, 3.6 MB | 0.8, 1.9 MB |
 
-One station of 22 WPM takes 97× at −6 dB, 92× at −10 dB and 73× at −13 dB. The extra hypotheses of clear signals are most of what those cost:
-without them (`-DJSD_FEW=0`) two stations run at 204×. vail-cli on whole I/Q bands, four cores:
+One station of 22 WPM takes 260× at −6 dB, 230× at −10 dB and 140× at −13 dB, and 260× at any level with the old decoder. The extra
+hypotheses of clear signals are about half of what those cost: without them (`-DJSD_FEW=0`) two stations run at 470×. vail-cli on whole
+I/Q bands, four cores, beside the version of it that had the old decoder:
 
 | | Joint decoder | Old decoder |
 | --- | ---: | ---: |
-| 96 kHz of 20 m, 175 s | 3.8×, 0.5 GB | 14×, 0.25 GB |
-| 96 kHz of a busy 15 m, 751 s | 3.5×, 0.7 GB | 7.5×, 0.45 GB |
-| 250 kHz with 70 stations, synthetic, 120 s | 2.8×, 1.0 GB | 8.3×, 0.5 GB |
-| ... 70 kHz of it, 10 stations | 6.4×, 0.4 GB | 11×, 0.2 GB |
+| 96 kHz of 20 m, 175 s | 8.9×, 0.16 GB | 14×, 0.25 GB |
+| 96 kHz of a busy 15 m, 751 s | 7.7×, 0.17 GB | 7.5×, 0.45 GB |
+| 250 kHz with 70 stations, synthetic, 120 s | 5.7×, 0.35 GB | 7.1×, 0.75 GB |
+| ... 70 kHz of it, 15 stations | 9.8×, 0.17 GB | 11×, 0.26 GB |
 
 ## How soon the text comes
 

@@ -188,7 +188,7 @@ struct Jbm {
     JsdShared *shared;
     Wrd wrd;
     double firstBin, turn;
-    float bins[JBM_HISTORY][2 * N_BINS], power[JBM_HISTORY][N_BINS], crash[JBM_HISTORY], floor[JBM_HISTORY];
+    float bins[JBM_HISTORY][2 * N_BINS], crash[JBM_HISTORY], floor[JBM_HISTORY];
     float out[JBM_HISTORY];         /* the highest power outside of the bins in which signals are looked for */
     float fast[N_BINS], slow[N_BINS];
     float low[N_BINS];              /* what a quarter of each bin's powers are below */
@@ -204,10 +204,23 @@ struct Jbm {
     int few, given;                 /* and a channel may always hold so many of them; whether both come from jbm_share_effort */
 };
 
-void jbm_init_tables(void)
+/* the power of a frame's bin */
+static float power_in(const Jbm *m, int frame, int bin)
+{
+    const float *z = &m->bins[frame & (JBM_HISTORY - 1)][2 * bin];
+    return z[0] * z[0] + z[1] * z[1];
+}
+
+static void powers(const float *restrict bins, float *restrict p)
+{
+    int i;
+    for (i = 0; i < N_BINS; i++) p[i] = bins[2 * i] * bins[2 * i] + bins[2 * i + 1] * bins[2 * i + 1];
+}
+
+int jbm_init_tables(void)
 {
     jsd_init_tables();
-    jch_init_tables();
+    return jch_init_tables();
 }
 
 void jbm_set_grid(Jbm *m, double firstHz, double binHz)
@@ -261,7 +274,7 @@ Channel *jbm_new_channel(Jbm *m, int bin)
     Bcm *b = m->b;
     Channel *c = calloc(1, sizeof *c);
     JbmChannel *j = calloc(1, sizeof *j);
-    if (!m->shared) m->shared = jsd_shared_new();              /* megabytes: not before there is something to decode */
+    if (!m->shared) m->shared = jsd_shared_new();              /* a lot: only while there is something to decode */
     j->found = m->fast[bin] > m->slow[bin] ? m->fast[bin] : m->slow[bin];
     jch_init(&j->ch, m->shared, bin, m->firstBin, m->turn, j->found);
     c->joint = j;
@@ -464,8 +477,9 @@ static void take_text(Jbm *m, Channel *c, int last)
 /* ---- channels */
 /* whether another tone is sent just while this one is not, as when a key shifts the frequency (RTTY): the correlation of this
  * channel's power with that of every other bin which has about as much */
-static void watch_shift(JbmChannel *j, const float *power, int bin, int look)
+static void watch_shift(JbmChannel *j, const float *restrict power, int bin, int look)
 {
+    float *restrict other = j->other, *restrict other2 = j->other2, *restrict both = j->both;
     float p, a, least, most = 0.0f;
     int i;
     if (bin < 1) bin = 1; else if (bin > N_BINS - 2) bin = N_BINS - 2;
@@ -476,9 +490,9 @@ static void watch_shift(JbmChannel *j, const float *power, int bin, int look)
     j->mine += a * (p - j->mine);
     j->mine2 += a * (p * p - j->mine2);
     for (i = 0; i < N_BINS; i++) {
-        j->other[i] += a * (power[i] - j->other[i]);
-        j->other2[i] += a * (power[i] * power[i] - j->other2[i]);
-        j->both[i] += a * (p * power[i] - j->both[i]);
+        other[i] += a * (power[i] - other[i]);
+        other2[i] += a * (power[i] * power[i] - other2[i]);
+        both[i] += a * (p * power[i] - both[i]);
     }
     if (!look) return;
     least = JBM_SHIFT_LEAST * j->mine;
@@ -528,18 +542,17 @@ static int only_clicks(const Jbm *m, const Jch *c, int f)
     if (last < f - JBM_HUSH_BACK + 1) last = f - JBM_HUSH_BACK + 1;
     if (last < 1) last = 1;
     for (t = f; t >= last && own < JBM_HUSH_LEAST; t--) {
-        const float *p = m->power[t & (JBM_HISTORY - 1)];
         int stands = 0, loud = 0;
         for (i = bin - JBM_CLICK_BINS; i <= bin + JBM_CLICK_BINS && !stands; i++) {
-            float sum = 0.0f;
+            float sum = 0.0f, p;
             int n = 0;
-            if (i < 0 || i >= N_BINS || p[i] < JBM_HUSH_OWN * noise) continue;
+            if (i < 0 || i >= N_BINS || (p = power_in(m, t, i)) < JBM_HUSH_OWN * noise) continue;
             for (k = JBM_CLICK_NEAR; k <= JBM_CLICK_BINS; k++) {
-                if (i - k >= 0) { sum += p[i - k]; n++; }
-                if (i + k < N_BINS) { sum += p[i + k]; n++; }
+                if (i - k >= 0) { sum += power_in(m, t, i - k); n++; }
+                if (i + k < N_BINS) { sum += power_in(m, t, i + k); n++; }
             }
-            stands = p[i] * (float)n >= JBM_HUSH_OWN * sum;
-            if (p[i] >= JBM_HUSH_LOUD * noise) loud = 1;
+            stands = p * (float)n >= JBM_HUSH_OWN * sum;
+            if (p >= JBM_HUSH_LOUD * noise) loud = 1;
         }
         if (stands) own++;
         else if (loud) clicks++;
@@ -551,14 +564,16 @@ static void feed(Jbm *m, Channel *c, int most)
 {
     Bcm *b = m->b;
     JbmChannel *j = c->joint;
+    float power[N_BINS];
     int n = 0;
     while (c->nextFrame <= b->frameCount && n < most) {
         int f = c->nextFrame & (JBM_HISTORY - 1);
-        jch_frame(&j->ch, m->bins[f], m->power[f], m->crash[f], m->floor[f]);
+        powers(m->bins[f], power);
+        jch_frame(&j->ch, m->bins[f], power, m->crash[f], m->floor[f]);
         if (c->nextFrame % JBM_HUSH_EVERY == 0 && only_clicks(m, &j->ch, c->nextFrame))
             jch_silence(&j->ch, JCH_LOOK - 1, JCH_LOOK - JBM_HUSH_EVERY);
         j->was[(jsd_now(j->ch.jsd) - 1) & (JBM_WAS - 1)] = (float)jch_bin(&j->ch);
-        watch_shift(j, m->power[f], c->bin, c->nextFrame % JBM_SHIFT_EVERY == 0);
+        watch_shift(j, power, c->bin, c->nextFrame % JBM_SHIFT_EVERY == 0);
         c->nextFrame++;
         n++;
         if (c->nextFrame % JBM_READ_EVERY == 0) take_text(m, c, 0);     /* may set nextFrame back */
@@ -571,18 +586,20 @@ static void feed(Jbm *m, Channel *c, int most)
 }
 
 /* follows the lower quartile of each bin's power. It begins with a mean, once the front end's window has filled up */
-static void track_low(Jbm *m, const float *p)
+static void track_low(Jbm *m, const float *restrict p)
 {
-    int i, t = m->b->frameCount, n = t - VAIL_FE_DELAY;
-    float step = 4.0f / (float)n;
-    if (step < JBM_LOW_STEP) step = JBM_LOW_STEP;
-    for (i = 0; i < N_BINS; i++) {
-        float *q = &m->low[i];
-        if (n <= 1) *q = JBM_LOW * p[i];
-        else if (n <= 8) *q += (JBM_LOW * p[i] - *q) / (float)n;
-        else *q *= p[i] > *q ? 1.0f + 0.25f * step : 1.0f - 0.75f * step;
-        if (*q < 1e-3f * VAIL_TUNE_POWER_FLOOR) *q = 1e-3f * VAIL_TUNE_POWER_FLOOR;
+    float *restrict q = m->low, step, up, down;
+    const float least = 1e-3f * VAIL_TUNE_POWER_FLOOR;
+    int i, n = m->b->frameCount - VAIL_FE_DELAY;
+    if (n <= 1) for (i = 0; i < N_BINS; i++) q[i] = JBM_LOW * p[i];
+    else if (n <= 8) for (i = 0; i < N_BINS; i++) q[i] += (JBM_LOW * p[i] - q[i]) / (float)n;
+    else {
+        step = 4.0f / (float)n > JBM_LOW_STEP ? 4.0f / (float)n : JBM_LOW_STEP;
+        up = 1.0f + 0.25f * step;
+        down = 1.0f - 0.75f * step;
+        for (i = 0; i < N_BINS; i++) q[i] *= p[i] > q[i] ? up : down;
     }
+    for (i = 0; i < N_BINS; i++) q[i] = q[i] < least ? least : q[i];
 }
 
 static float power_of(const Jbm *m, const Channel *c) { return m->slow[c->bin] > m->fast[c->bin] ? m->slow[c->bin] : m->fast[c->bin]; }
@@ -644,13 +661,13 @@ static int when_down(const Jbm *m, int bin, int n, uint8_t *down)
     float top = 0.0f, noise = noise_at(m, bin), least;
     int t;
     for (t = 0; t < n; t++) {
-        float p = m->power[(m->b->frameCount - t) & (JBM_HISTORY - 1)][bin];
+        const float p = power_in(m, m->b->frameCount - t, bin);
         if (p > top) top = p;
     }
     if (top < JBM_GHOST_LOUD * noise) return 0;
     least = JBM_GHOST_KEY * top > JBM_GHOST_QUIET * noise ? JBM_GHOST_KEY * top : JBM_GHOST_QUIET * noise;
     for (t = 0; t < n; t++)
-        if (m->power[(m->b->frameCount - t) & (JBM_HISTORY - 1)][bin] >= least)
+        if (power_in(m, m->b->frameCount - t, bin) >= least)
             down[t] = down[t > 0 ? t - 1 : 0] = down[t + 1 < n ? t + 1 : t] = 1;
     return 1;
 }
@@ -667,9 +684,9 @@ static int is_ghost(const Jbm *m, int i, int s)
     float mean[2][N_BINS], left[2] = { 0.0f, 0.0f }, top = 0.0f, ps = 0.0f, pi = 0.0f, l, r, there[JBM_HISTORY], in = 0.0f;
     uint8_t down[JBM_HISTORY];
     for (t = 0; t < n; t++) {
-        int f = (m->b->frameCount - t) & (JBM_HISTORY - 1);
-        there[t] = s == OUTSIDE ? m->out[f] : m->power[f][s];
-        ps += there[t]; pi += m->power[f][i];
+        const int f = m->b->frameCount - t;
+        there[t] = s == OUTSIDE ? m->out[f & (JBM_HISTORY - 1)] : power_in(m, f, s);
+        ps += there[t]; pi += power_in(m, f, i);
         if (there[t] > top) top = there[t];
     }
     if (pi > (s != OUTSIDE && abs(i - s) <= JBM_GHOST_BINS ? JBM_GHOST_POWER : JBM_GHOST_FAR) * ps) return 0;
@@ -684,16 +701,16 @@ static int is_ghost(const Jbm *m, int i, int s)
             others += when_down(m, o->bin, n, down);
     }
     for (t = 1; t < n - 1; t++) {
-        const float *p = m->power[(m->b->frameCount - t) & (JBM_HISTORY - 1)];
+        const int f = m->b->frameCount - t;
         if (there[t] >= top || there[t + 1] >= top || there[t - 1] >= top) {                   /* down, or next to an edge */
-            in += p[i];
+            in += power_in(m, f, i);
             nIn++;
             continue;
         }
         for (q = 0; q <= (others && !down[t]); q++) {
-            for (k = i - 12; k <= i + 12; k++) if (k >= 0 && k < N_BINS) mean[q][k] += p[k];
+            for (k = i - 12; k <= i + 12; k++) if (k >= 0 && k < N_BINS) mean[q][k] += power_in(m, f, k);
             up[q]++;
-            if (t < began) { since[q]++; left[q] += p[i]; }
+            if (t < began) { since[q]++; left[q] += power_in(m, f, i); }
         }
     }
     q = up[1] >= JBM_GHOST_FRAMES;
@@ -711,18 +728,22 @@ static int is_ghost(const Jbm *m, int i, int s)
     return since[q] >= JBM_GHOST_FRAMES ? 1 : -1;
 }
 
-/* whether there is a signal at bin i of a mean of powers over n frames. Of white noise, one look at the band in 100 finds one:
- * the threshold is a fit to what the ratio below reached in a simulation, for n from 12 to 200 */
-static int is_peak(const float *x, int i, float n, float least)
+/* whether there is a signal at bin i of a mean of powers: whether it is so many times over the lower quartile, the third lowest, of the
+ * bins on each side of it, and over the least noise. i: at least 8 from the ends of the band, for there to be enough on both */
+static int is_peak(const float *x, int i, float over, float least)
 {
-    float l, r, side;
-    if (x[i] < x[i - 1] || x[i] < x[i + 1] || x[i] < x[i - 2] || x[i] < x[i + 2]) return 0;
-    l = quartile(x, i - 12, i - 4);
-    r = quartile(x, i + 4, i + 12);
-    side = l > r ? l : r;
-    if (side < least) side = least;
-    return x[i] > side * (1.0f + 6.5f / sqrtf(n) + 26.0f / n + 600.0f / (n * n));
+    int k, l = 0, r = 0;
+    if ((x[i] < x[i - 1]) | (x[i] < x[i + 1]) | (x[i] < x[i - 2]) | (x[i] < x[i + 2]) | !(x[i] > least * over)) return 0;
+    for (k = 4; k <= 12; k++) {
+        if (i >= k) l += x[i] > x[i - k] * over;
+        if (i + k < N_BINS) r += x[i] > x[i + k] * over;
+    }
+    return l >= 3 && r >= 3;
 }
+
+/* how many times over them. Of white noise, one look at the band in 100 finds a signal in a mean over n frames: this is a fit to what the
+ * ratio reached in a simulation, for n from 12 to 200 */
+static float over_noise(float n) { return 1.0f + 6.5f / sqrtf(n) + 26.0f / n + 600.0f / (n * n); }
 
 /* whether there is a station within a few bins of bin i */
 static int is_station(const Jbm *m, int i)
@@ -757,14 +778,15 @@ static void find_signals(Jbm *m)
     Bcm *b = m->b;
     uint8_t was[N_BINS];
     float n = (float)b->frameCount, nf = n < 2.0f / JBM_FAST ? n : 2.0f / JBM_FAST, ns = n < 2.0f / JBM_SLOW ? n : 2.0f / JBM_SLOW;
+    const float overF = over_noise(nf), overS = over_noise(ns);
     int i, k;
     if (b->frameCount < JBM_FIRST_LOOK) return;
     memcpy(was, m->seen, sizeof was);
     memset(m->seen, 0, sizeof m->seen);
     for (i = JBM_LO; i <= JBM_HI; i++) {
         int no = b->frameCount < m->again[i] && m->fast[i] < JBM_AGAIN_LOUD * m->gave[i];
-        if (!(is_peak(m->slow, i, ns, m->least) && !is_click(m, m->slow, i))
-            && !(is_peak(m->fast, i, nf, m->least) && !is_click(m, m->fast, i))) continue;
+        if (!(is_peak(m->slow, i, overS, m->least) && !is_click(m, m->slow, i))
+            && !(is_peak(m->fast, i, overF, m->least) && !is_click(m, m->fast, i))) continue;
         m->seen[i] = 1;
         no = no || !(was[i - 1] || was[i] || was[i + 1]) || is_ghost(m, i, OUTSIDE);
         for (k = 0; k < b->nChannels && !no; k++) {
@@ -875,25 +897,25 @@ static void select_current(Jbm *m, int last)
 
 /* the powers in which signals are looked for: without the keying of those that are known, which would hide the weaker ones
  * beside them */
-static void clear_view(const Jbm *m, const float *bins, float *p)
+static void clear_view(const Jbm *m, const float *bins, float *restrict p)
 {
     const Bcm *b = m->b;
-    float x[N_BINS];
+    float x[N_BINS], most[N_BINS];
     int i, k, q;
     for (i = 0; i < b->nChannels; i++) {
         const Jch *ch = &b->channels[i]->joint->ch;
-        double at = jch_bin(ch);
-        int lo = (int)(at - JCH_FAR), hi = (int)(at + JCH_FAR);
+        const double at = jch_bin(ch);
         if (ch->proof < JBM_CLEAR) continue;
-        if (lo < 0) lo = 0;
-        if (hi > N_BINS - 1) hi = N_BINS - 1;
         memcpy(x, p, sizeof x);
-        jch_beside(ch, bins, lo, hi, x);
-        for (k = lo; k <= hi; k++) {
-            int no = fabs(k - at) < JBM_NEAR || x[k] >= p[k];  /* it may have brought in another from the other side */
-            for (q = 0; q < b->nChannels && !no; q++) no = q != i && abs(b->channels[q]->bin - k) <= JBM_NEAR;
-            if (!no) p[k] = x[k];
-        }
+        memcpy(most, p, sizeof most);
+        jch_beside(ch, bins, x);
+        for (k = (int)at - JBM_NEAR; k <= (int)at + JBM_NEAR + 1; k++)
+            if (k >= 0 && k < N_BINS && fabs(k - at) < JBM_NEAR) most[k] = 0.0f;       /* these bins stay as they are */
+        for (q = 0; q < b->nChannels; q++)
+            for (k = b->channels[q]->bin - JBM_NEAR; k <= b->channels[q]->bin + JBM_NEAR && q != i; k++)
+                if (k >= 0 && k < N_BINS) most[k] = 0.0f;
+        for (k = 0; k < N_BINS && JCH_FAR < N_BINS; k++) if (fabs(k - at) > JCH_FAR) most[k] = 0.0f;
+        for (k = 0; k < N_BINS; k++) p[k] = x[k] < most[k] ? x[k] : p[k];      /* more: it has brought in another from the other side */
     }
 }
 
@@ -1010,19 +1032,18 @@ void jbm_on_frame(Jbm *m, const float *bins, float outside)
 {
     Bcm *b = m->b;
     int f, i;
-    float *p, n, quiet, view[N_BINS];
+    float p[N_BINS], view[N_BINS], n, quiet, af, as;
+    float *restrict fast = m->fast, *restrict slow = m->slow;
     if (m->ended) begin_again(m);
     f = ++b->frameCount & (JBM_HISTORY - 1);
-    p = m->power[f];
     n = 1.0f / (float)b->frameCount;
     memcpy(m->bins[f], bins, sizeof m->bins[f]);
-    for (i = 0; i < N_BINS; i++) p[i] = bins[2 * i] * bins[2 * i] + bins[2 * i + 1] * bins[2 * i + 1];
+    powers(m->bins[f], p);
     m->crash[f] = jch_band(&m->band, p);
     m->peak -= JBM_PEAK_STEP * m->peak;
-    for (i = 0; i < N_BINS; i++) {
-        if (p[i] > m->peak) m->peak = p[i];
-        if ((i < JBM_LO - JBM_NEAR || i > JBM_HI + JBM_NEAR) && p[i] > outside) outside = p[i];
-    }
+    for (i = 0; i < JBM_LO - JBM_NEAR; i++) if (p[i] > outside) outside = p[i];
+    for (i = JBM_HI + JBM_NEAR + 1; i < N_BINS; i++) if (p[i] > outside) outside = p[i];
+    if (filt_highest(p, N_BINS) > m->peak) m->peak = filt_highest(p, N_BINS);
     if (outside > m->peak) m->peak = outside;
     m->out[f] = outside;
     m->least = m->peak * JBM_RANGE > VAIL_TUNE_POWER_FLOOR ? m->peak * JBM_RANGE : VAIL_TUNE_POWER_FLOOR;
@@ -1031,9 +1052,11 @@ void jbm_on_frame(Jbm *m, const float *bins, float outside)
     track_low(m, p);
     memcpy(view, p, sizeof view);
     clear_view(m, bins, view);
+    af = n > JBM_FAST ? n : JBM_FAST;
+    as = n > JBM_SLOW ? n : JBM_SLOW;
     for (i = 0; i < N_BINS; i++) {
-        m->fast[i] += (n > JBM_FAST ? n : JBM_FAST) * (view[i] * quiet - m->fast[i]);
-        m->slow[i] += (n > JBM_SLOW ? n : JBM_SLOW) * (view[i] * quiet - m->slow[i]);
+        fast[i] += af * (view[i] * quiet - fast[i]);
+        slow[i] += as * (view[i] * quiet - slow[i]);
     }
     remove_ended(b);
     if (b->frameCount % JBM_TEND_EVERY == 0) {
@@ -1042,6 +1065,7 @@ void jbm_on_frame(Jbm *m, const float *bins, float outside)
         for (i = 0; i < b->nChannels && b->nChannels > 1; i++) set_near(m, b->channels[i]);
     }
     if (b->frameCount % JBM_SCAN_EVERY == 0) find_signals(m);
+    if (!b->nChannels) { jsd_shared_free(m->shared); m->shared = NULL; }
     share_effort(m);
     for (i = 0; i < b->nChannels; i++) feed(m, b->channels[i], b->channels[i]->joint->steps);
     select_current(m, 0);

@@ -16,20 +16,31 @@ static int char_equal(const Char *a, const Char *b)
            a->wordSpaceProb == b->wordSpaceProb && a->wordEnd == b->wordEnd;
 }
 
+int msg_rendered_len(const Char *c)
+{
+    return 1 + (c->wordEnd == WE_SHORT ? 1 : (c->wordEnd == WE_LONG ? 2 : 0));
+}
+
+static int rendered_len(const Msg *m, int n)               /* of the last n */
+{
+    int i, len = 0;
+    for (i = m->count - n; i < m->count; i++) len += msg_rendered_len(&m->chars[i]);
+    return len;
+}
+
 void msg_merge_chars(Msg *m, const Char *batch, int n)     /* 08 §4.1 */
 {
     int overlap = 0, veq = 0;
-    if (n <= 0) { m->replacedCount = 0; m->newTailCount = 0; return; }
+    m->newTailCount = m->replacedLen = m->cutLen = 0;
+    if (n <= 0) return;
     if (n > MSG_CAPACITY) { batch += n - MSG_CAPACITY; n = MSG_CAPACITY; }    /* 12-open-items C7 */
     while (overlap < m->count && m->chars[m->count - 1 - overlap].elementOrdinal >= batch[0].elementOrdinal)
         overlap++;
     while (veq < overlap && veq < n && char_equal(&m->chars[m->count - overlap + veq], &batch[veq]))
         veq++;
-    memcpy(m->replaced, m->chars + m->count - overlap, (size_t)overlap * sizeof(Char));
-    m->replacedCount = overlap;
-    memcpy(m->newTail, batch + veq, (size_t)(n - veq) * sizeof(Char));
+    m->replacedLen = rendered_len(m, overlap);
+    m->cutLen = rendered_len(m, overlap - veq);
     m->newTailCount = n - veq;
-    m->veq = veq;
     m->count -= overlap - veq;
     if (m->count + m->newTailCount > MSG_CAPACITY) {
         m->count -= MSG_SHIFT;
@@ -39,7 +50,7 @@ void msg_merge_chars(Msg *m, const Char *batch, int n)     /* 08 §4.1 */
     if (m->newTailCount == 0) {
         m->clearFlagA = m->clearFlagB = 0;
     } else {
-        memcpy(m->chars + m->count, m->newTail, (size_t)m->newTailCount * sizeof(Char));
+        memcpy(m->chars + m->count, batch + veq, (size_t)m->newTailCount * sizeof(Char));
         m->count += m->newTailCount;
     }
 }
@@ -48,9 +59,7 @@ void msg_cut(Msg *m, int32_t ordinal)                      /* takes back the cha
 {
     int n = 0;
     while (n < m->count && m->chars[m->count - 1 - n].elementOrdinal >= ordinal) n++;
-    memcpy(m->replaced, m->chars + m->count - n, (size_t)n * sizeof(Char));
-    m->replacedCount = n;
-    m->veq = 0;
+    m->replacedLen = m->cutLen = rendered_len(m, n);
     m->newTailCount = 0;
     m->count -= n;
 }
@@ -65,11 +74,6 @@ int msg_chars_since(const Msg *m, int32_t idIdx, Char *out)  /* 08 §4.5, defaul
     n = m->count - start;
     memcpy(out, m->chars + start, (size_t)n * sizeof(Char));
     return n;
-}
-
-int msg_rendered_len(const Char *c)
-{
-    return 1 + (c->wordEnd == WE_SHORT ? 1 : (c->wordEnd == WE_LONG ? 2 : 0));
 }
 
 int msg_render(const Msg *m, char *buf, int cap)

@@ -24,6 +24,18 @@ float filt_select(float *v, int n, int k)
     return v[k];
 }
 
+/* the highest of n values, or 0 if none is above it */
+float filt_highest(const float *v, int n)
+{
+    enum { LANES = 8 };                              /* for the compiler to do several at once */
+    float m[LANES] = { 0.0f }, top = 0.0f;
+    int i, j;
+    for (i = 0; i + LANES <= n; i += LANES) for (j = 0; j < LANES; j++) m[j] = v[i + j] > m[j] ? v[i + j] : m[j];
+    for (; i < n; i++) if (v[i] > top) top = v[i];
+    for (j = 0; j < LANES; j++) if (m[j] > top) top = m[j];
+    return top;
+}
+
 void runext_init(RunExt *r, int n, int isMax)
 {
     r->window = n;

@@ -5,8 +5,8 @@
  *   bench [-n RUNS] -f FILE.wav               the FE alone
  *   bench [-n RUNS] -i SECONDS                one idle engine: SECONDS of noise spectra, no FE,
  *                                             as an I/Q skimmer feeds the slices where nothing is keyed
- *   bench -M [FILE.wav]                       bytes of an idle engine and of each new channel; with a file, also
- *                                             the bytes per channel of an engine at the end of the file (glibc)
+ *   bench -M [FILE.wav ...]                   bytes of an idle engine and of each new channel; with files, also those
+ *                                             of an engine while it decodes them: on average, at most, at the end (glibc)
  *   -P with any of them                       the older decoder: powers only, API_Feed
  *
  * Prints the least user CPU time of RUNS runs (default 3), as seconds per hour of audio and as a multiple of real
@@ -123,19 +123,18 @@ static int run_audio(const int16_t *s, long n, int feOnly)
     return most;
 }
 
+#define NOISE 4096                              /* frames of noise, made beforehand and used again and again: 44 s */
+
 /* one engine fed frames of noise */
-static int run_idle(long frames)
+static int run_idle(float (*bins)[2 * VAIL_N_BINS], float (*spec)[VAIL_N_BINS], long frames)
 {
     vail_api *h = API_New();
-    float spec[VAIL_N_BINS], bins[2 * VAIL_N_BINS];
     long f;
     int most = 0;
-    rng = 0x2545F4914F6CDD1DULL;
     for (f = 0; f < frames; f++) {
         int c;
-        noise_frame(bins, spec);
-        if (powers) API_Feed(h, spec);
-        else API_FeedBins(h, bins, 0.0f);
+        if (powers) API_Feed(h, spec[f % NOISE]);
+        else API_FeedBins(h, bins[f % NOISE], 0.0f);
         c = vail_channel_count_all(h);
         if (c > most) most = c;
     }
@@ -143,23 +142,8 @@ static int run_idle(long frames)
     return most;
 }
 
-/* the cost of making the noise spectra, taken off the idle engine's time */
-static double noise_seconds(long frames)
-{
-    float spec[VAIL_N_BINS], bins[2 * VAIL_N_BINS];
-    volatile float sink = 0.0f;
-    double t0 = user_seconds();
-    long f;
-    for (f = 0; f < frames; f++) {
-        noise_frame(bins, spec);
-        sink += powers ? spec[f % VAIL_N_BINS] : bins[f % VAIL_N_BINS];
-    }
-    (void)sink;
-    return user_seconds() - t0;
-}
-
 #ifdef HAVE_MALLINFO2
-static long heap_bytes(void) { return (long)mallinfo2().uordblks; }
+static long heap_bytes(void) { const struct mallinfo2 m = mallinfo2(); return (long)(m.uordblks + m.hblkhd); }
 
 static void memory(char **paths, int npaths)
 {
@@ -174,15 +158,11 @@ static void memory(char **paths, int npaths)
     API_Free(h);
     base = heap_bytes();
     h = API_New();
-    idle = heap_bytes() - base;
     for (k = 0; k < VAIL_N_BINS; k++) spec[k] = 1.0f;
-    if (powers) {
-        API_Feed(h, spec);
-    } else {
-        API_FeedBins(h, bins, 0.0f);                 /* which makes the decoder */
-        idle = heap_bytes() - base;
-    }
+    if (powers) API_Feed(h, spec);                   /* the first frame makes what an engine needs */
+    else API_FeedBins(h, bins, 0.0f);
     before = heap_bytes();
+    idle = before - base;
     for (k = 0; k < 8; k++) {                        /* a pin makes a channel, the next call unpins it */
         API_PitchLock(h, 300 + 100 * k);
         created++;
@@ -192,15 +172,25 @@ static void memory(char **paths, int npaths)
     printf("new channel        %8ld bytes\n", (heap_bytes() - before) / created);
     API_Free(h);
     if (npaths > 0) {
-        long n, pos;
+        long n, pos, live = 0, most = 0, looks = 0;
         int16_t *s = read_mix(paths, npaths, &n);
         vail_fe *fe = vail_fe_new();
+        double sum = 0.0;
         int nc;
         if (!s) return;
         base = heap_bytes();
         h = API_New();
-        for (pos = 0; pos + VAIL_HOP_SAMPLES <= n; pos += VAIL_HOP_SAMPLES) feed(h, fe, s + pos);
+        for (pos = 0; pos + VAIL_HOP_SAMPLES <= n; pos += VAIL_HOP_SAMPLES) {
+            feed(h, fe, s + pos);
+            if (pos / VAIL_HOP_SAMPLES % 16) continue;
+            live = heap_bytes() - base;
+            sum += (double)live;
+            looks++;
+            if (live > most) most = live;
+        }
         nc = vail_channel_count_all(h);
+        printf("on average         %8.0f bytes\n", looks ? sum / (double)looks : 0.0);
+        printf("at most            %8ld bytes\n", most);
         printf("end of file        %8ld bytes, %d channels: %ld bytes per channel\n", heap_bytes() - base, nc,
                nc ? (heap_bytes() - base - idle) / nc : 0L);
         API_Free(h);
@@ -241,14 +231,18 @@ int main(int argc, char **argv)
         return 2;
     }
     if (idleSeconds > 0.0) {
-        long frames = (long)(idleSeconds / FRAME_S);
-        double noise = noise_seconds(frames);
+        long frames = (long)(idleSeconds / FRAME_S), f;
+        float (*bins)[2 * VAIL_N_BINS] = calloc(NOISE, sizeof *bins), (*spec)[VAIL_N_BINS] = calloc(NOISE, sizeof *spec);
+        if (!bins || !spec) return 1;
+        for (f = 0; f < NOISE; f++) noise_frame(bins[f], spec[f]);
         audio = frames * FRAME_S;
         for (r = 0; r < runs; r++) {
             double t0 = user_seconds();
-            most = run_idle(frames);
-            if (user_seconds() - t0 - noise < best) best = user_seconds() - t0 - noise;
+            most = run_idle(bins, spec, frames);
+            if (user_seconds() - t0 < best) best = user_seconds() - t0;
         }
+        free(bins);
+        free(spec);
     } else {
         s = read_mix(paths, npaths, &n);
         if (!s) return 1;

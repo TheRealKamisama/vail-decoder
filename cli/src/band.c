@@ -22,8 +22,8 @@
 #define IQ_BATCH    8
 #define IQ_DITHER   1e-5f                   /* rms of the noise added to each of I and Q: -100 dBFS */
 
-/* How many hypotheses all engines together may hold (vail_share_effort), at 0.2 us each and frame of 10.6 ms: at worst, on a
- * band full of noise and data, a fifth of a processor with audio and a third of one with I/Q. Four times as many read crowded
+/* How many hypotheses all engines together may hold (vail_share_effort), at 0.15 us each and frame of 10.6 ms: at worst, on a
+ * band full of noise and data, a seventh of a processor with audio and a quarter of one with I/Q. Four times as many read crowded
  * bands no better. */
 #ifndef AUDIO_EFFORT
 #define AUDIO_EFFORT 10000

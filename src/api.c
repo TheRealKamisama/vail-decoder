@@ -30,8 +30,9 @@ struct vail_api {
 
 const char *vail_version(void) { return VAIL_VERSION; }
 
-/* every table that instances share, so that none is built later while another instance may be running (vail.h) */
-static void init_tables(void)
+/* every table that instances share, so that none is built later while another instance may be running (vail.h); 0: there is no memory
+ * for them */
+static int init_tables(void)
 {
     fe_init_tables();
     env_init_tables();
@@ -39,14 +40,13 @@ static void init_tables(void)
     spd_init_tables();
     cvd_init_tables();
     wrd_init_tables();
-    sig_init_tables();
-    jbm_init_tables();
+    return sig_init_tables() && jbm_init_tables();
 }
 
 vail_api *API_New(void)
 {
     vail_api *h;
-    init_tables();
+    if (!init_tables()) return NULL;
     h = calloc(1, sizeof *h);
     if (!h) return NULL;
     bcm_init(&h->bcm);

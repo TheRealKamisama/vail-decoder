@@ -4,6 +4,7 @@
  * 05 §0 and the defaults recorded in 12-open-items.md (A12, A13, D6, E8). With CVD_TUNE the
  * characters come from CVD, which runs on the same per-frame input as SEG; SEG and STA still
  * learn the timing that both use. */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,26 +13,33 @@
 FILE *vail_trace = NULL;
 FILE *vail_elems = NULL;
 
-/* SEG, SPD and CVD as a new channel starts them, from STA's prior: the same for every channel, so made once and
- * copied. Shared by every instance: built by API_New, only read after (vail.h on threads). */
+/* What SEG, SPD and CVD have from STA's prior as a new channel starts them: the same for every channel and long in the
+ * making, so made once and copied. Shared by every instance: built by API_New, only read after (vail.h on threads). */
 static Seg seg0;
-static Spd spd0;
-static Cvd cvd0;
+static struct { float curHz[SEG_ON_MAX + SEG_OFF_MAX + 1], stdHz[SEG_ON_MAX + SEG_OFF_MAX + 1], stdWpm; } spd0;
+static unsigned char cvd0[offsetof(Cvd, mark)];              /* the first part of it */
 static int sigReady;
 
-void sig_init_tables(void)
+int sig_init_tables(void)
 {
     Sta sta;
-    if (sigReady) return;
+    struct { Spd spd; Cvd cvd; } *x;
+    if (sigReady) return 1;
+    if (!(x = malloc(sizeof *x))) return 0;
     sta_init(&sta);
     seg_init(&seg0, &sta);
     seg0.statsRef = NULL;
-    spd_init(&spd0);
-    spd_set_current(&spd0, seg0.durState, &sta);
-    cvd_init(&cvd0);
-    cvd_set_model(&cvd0, &sta);
+    spd_init(&x->spd);
+    spd_set_current(&x->spd, seg0.durState, &sta);
+    memcpy(spd0.curHz, x->spd.curHz, sizeof spd0.curHz);
+    memcpy(spd0.stdHz, x->spd.stdHz, sizeof spd0.stdHz);
+    spd0.stdWpm = x->spd.stdWpm;
+    cvd_init(&x->cvd);
+    cvd_set_model(&x->cvd, &sta);
+    memcpy(cvd0, &x->cvd, sizeof cvd0);
     sta_free(&sta);
-    sigReady = 1;
+    free(x);
+    return sigReady = 1;
 }
 
 void sig_init(Sig *s, int bin)
@@ -43,9 +51,13 @@ void sig_init(Sig *s, int bin)
     sta_init(&s->sta);
     memcpy(&s->seg, &seg0, sizeof seg0);                     /* seg_init(&s->seg, &s->sta) */
     s->seg.statsRef = &s->sta;
-    memcpy(&s->spd, &spd0, sizeof spd0);                     /* spd_init, then spd_set_current from SEG's tables */
+    spd_init(&s->spd);
+    memcpy(s->spd.curHz, spd0.curHz, sizeof spd0.curHz);     /* spd_set_current from SEG's tables */
+    memcpy(s->spd.stdHz, spd0.stdHz, sizeof spd0.stdHz);
+    s->spd.stdWpm = spd0.stdWpm;
     s->cvd = malloc(sizeof(Cvd));
-    memcpy(s->cvd, &cvd0, sizeof cvd0);                      /* cvd_init, then cvd_set_model */
+    cvd_init(s->cvd);
+    memcpy(s->cvd, cvd0, sizeof cvd0);                       /* cvd_set_model */
     s->replayObs = malloc(SIG_REPLAY_MAX * sizeof(SegObs));
     s->replayBit = malloc(SIG_REPLAY_MAX);
     s->replayDrop = malloc(SIG_REPLAY_MAX);
