@@ -22,7 +22,7 @@ import wave
 import numpy as np
 from PIL import Image
 import psutil
-from scipy.signal import resample_poly
+from scipy.signal import butter, resample_poly, sosfilt
 
 USER = ct.WinDLL("user32", use_last_error=True)
 GDI = ct.WinDLL("gdi32")
@@ -36,10 +36,30 @@ DEFAULT_EXE = Path(os.environ["ProgramFiles(x86)"]) / "Afreet/CwSkimmer/CwSkimme
 RATE = 6000
 LEAD = 1
 TAIL = 4
+LONG_TAIL = 15
 BAND_SIZE = (1004, 224)
 
 
-def convert(source, target):
+def static_pads(source, tail=TAIL):
+    """Generate background at cwgen's 8 kHz rate, independent of playback order."""
+    seed = int.from_bytes(hashlib.sha256(source.read_bytes()).digest()[:16], "little")
+    rng = np.random.Generator(np.random.PCG64(seed))
+    warmup = 2000
+    x = rng.normal(0, 3276.7, warmup + 8000 * (LEAD + tail))
+    if source.stem.startswith("rx_"):
+        # cwgen's receiver has a fourth-order high pass followed by a fourth-order low pass.
+        for hz, kind in ((350, "highpass"), (1100, "lowpass")):
+            x = sosfilt(butter(4, hz, kind, fs=8000, output="sos"), x)
+    noise = np.rint(x[warmup:]).clip(-32768, 32767).astype("<i2")
+    return noise[:8000 * LEAD], noise[8000 * LEAD:]
+
+
+def pcm24(signal, peak):
+    pcm = np.rint(signal * (8388607 / peak)).clip(-8388608, 8388607).astype("<i4")
+    return pcm.view("u1").reshape(-1, 4)[:, :3].tobytes()
+
+
+def convert(source, target, static=False, tail=TAIL):
     with wave.open(str(source)) as wav:
         if wav.getsampwidth() != 2 or wav.getnchannels() != 1:
             raise ValueError(f"expected mono PCM16 in {source}")
@@ -49,12 +69,22 @@ def convert(source, target):
             raise ValueError(f"truncated or empty file {source}")
     signal = resample_poly(samples.astype(np.float64) / 32768, RATE, rate)
     peak = max(1., np.max(np.abs(signal)))
-    pcm = np.rint(signal * (8388607 / peak)).astype("<i4")
+    before, after = bytes(3 * RATE * LEAD), bytes(3 * RATE * tail)
+    if static:
+        if rate != 8000:
+            raise ValueError("static padding requires 8 kHz synthetic input")
+        lead, end = static_pads(source, tail)
+        # Resample pieces independently so the original clip and the first four
+        # seconds of the tail are byte-identical across corresponding runs.
+        before = pcm24(resample_poly(lead / 32768., RATE, rate), peak)
+        after = pcm24(resample_poly(end[:TAIL * rate] / 32768., RATE, rate), peak)
+        if tail > TAIL:
+            after += pcm24(resample_poly(end[TAIL * rate:] / 32768., RATE, rate), peak)
     with wave.open(str(target), "wb") as out:
         out.setparams((1, 3, RATE, 0, "NONE", ""))
-        out.writeframesraw(bytes(3 * RATE * LEAD))
-        out.writeframesraw(pcm.view("u1").reshape(-1, 4)[:, :3].tobytes())
-        out.writeframes(bytes(3 * RATE * TAIL))
+        out.writeframesraw(before)
+        out.writeframesraw(pcm24(signal, peak))
+        out.writeframes(after)
     return len(signal) / RATE, float(peak)
 
 
@@ -211,17 +241,20 @@ def progress(image):
 
 
 def snapshot(band):
-    image = capture(band)
-    a = np.asarray(image)
-    if image.size != BAND_SIZE or not np.isin(a[5::20, -1, 0], [192, 240]).any():
-        raise RuntimeError("unexpected band map")
-    return image
+    # PrintWindow can race a repaint. Check the panel background, never the text.
+    for delay in (0, .04, .08):
+        if delay:
+            time.sleep(delay)
+        image = capture(band)
+        if image.size == BAND_SIZE and np.isin(np.asarray(image)[5::20, -1, 0], [192, 240]).any():
+            return image
+    raise RuntimeError("unexpected band map")
 
 
-def run_one(handles, source, folder, sample, index):
+def run_one(handles, source, folder, sample, index, static, tail):
     pid, recorder, toolbar, band = handles
     wav = folder / f"clip{index:05d}.wav"
-    duration, peak = convert(source, wav)
+    duration, peak = convert(source, wav, static, tail)
     sample.mkdir(exist_ok=True, parents=True)
     try:
         open_wav(pid, toolbar, wav)
@@ -236,22 +269,32 @@ def run_one(handles, source, folder, sample, index):
         initial.save(sample / "start.png")
         first = snapshot(band)
         first.save(sample / "reset.png")
-        if progress(initial) > 5 or (np.asarray(first)[:, 27:, 0] == 238).any():
+        if progress(initial) > 5:
+            raise RuntimeError("recorder already advanced at start")
+        if (np.asarray(first)[:, 27:, 0] == 238).any():
             raise RuntimeError("stale text at start")
         # Audit frames are separate from the final Raw Text readout.
-        times = list(np.arange(10., LEAD + duration, 10.)) + [LEAD + duration + 2.3]
+        clip_end = LEAD + duration
+        if static:
+            times = list(np.arange(1., clip_end - .1, 1.))
+            offsets = (0., 1., 2.3, 4., 8., 12.) if tail > TAIL else (0., 1., 2.3)
+            times.extend(clip_end + offset for offset in offsets)
+        else:
+            times = list(np.arange(10., clip_end, 10.)) + [clip_end + 2.3]
         frames = []
         for tick in times:
             time.sleep(max(0., start + tick - time.monotonic()))
+            view = snapshot(band)
             frames.append(round(time.monotonic() - start, 3))
-            snapshot(band).save(sample / f"band{len(frames):03d}.png")
+            view.save(sample / f"band{len(frames):03d}.png")
         end = wait_for(lambda: ended(recorder), 15)
         seconds = time.monotonic() - start
         end.save(sample / "end.png")
-        if abs(seconds - LEAD - duration - TAIL) > 1.2:
+        if abs(seconds - LEAD - duration - tail) > 1.2:
             raise RuntimeError("playback duration mismatch")
         snapshot(band).save(sample / "last.png")
         return dict(seconds=round(seconds, 3), opening=round(start - opened, 3), duration=duration, peak=peak, frames=frames,
+                    static=static, tail=tail,
                     sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
                     playback=hashlib.sha256(wav.read_bytes()).hexdigest())
     finally:
@@ -293,6 +336,8 @@ def pending(args):
             yield index, row["path"], sample
             continue
         prev = json.loads(target.read_text())
+        if (prev.get("static", False), prev.get("tail", TAIL)) != (args.static, args.tail):
+            raise ValueError(f"changed padding on {sample}, use a different capture directory")
         if prev["exe"] != args.binary or prev["sha256"] != hashlib.sha256(row["path"].read_bytes()).hexdigest():
             raise ValueError(f"changed input {sample}")
 
@@ -313,7 +358,7 @@ def worker(args):
                 break
             for attempt in range(3):
                 try:
-                    result = run_one(handles, path, folder, sample, index)
+                    result = run_one(handles, path, folder, sample, index, args.static, args.tail)
                     break
                 except (RuntimeError, TimeoutError, OSError) as exc:
                     print("failed", sample, exc, flush=True)
@@ -346,9 +391,13 @@ def main():
     p.add_argument("manifest", type=Path, nargs="+")
     p.add_argument("--exe", default=DEFAULT_EXE, type=Path)
     p.add_argument("--jobs", type=int, default=1)
+    p.add_argument("--static", action="store_true", help="replace the two silent margins with seeded background noise")
+    p.add_argument("--tail", type=int, choices=(TAIL, LONG_TAIL), default=TAIL, help="seconds of trailing audio")
     p.add_argument("--seed", type=int, help="shuffle each manifest independently before playback")
     p.add_argument("--shard", type=int)
     args = p.parse_args()
+    if args.tail != TAIL and not args.static:
+        p.error("long-tail check requires --static")
     if args.jobs < 1 or (args.shard is not None and not 0 <= args.shard < args.jobs):
         p.error("invalid worker count or index")
     if len({path.stem for path in args.manifest}) != len(args.manifest):

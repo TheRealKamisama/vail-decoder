@@ -24,7 +24,7 @@ def checksum(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def keyed(path):
+def keyed(path, expected=None):
     rows = {}
     for line in path.read_text(encoding="utf8").splitlines():
         row = json.loads(line)
@@ -32,8 +32,9 @@ def keyed(path):
         if key in rows:
             raise ValueError(f"duplicate id {key}")
         rows[key] = row
-    expected = {f"{condition}_{snr}_{n}" for condition in CONDITIONS for snr in SNRS
-                for n in range(16 if condition == "short" else 7)}
+    if expected is None:
+        expected = {f"{condition}_{snr}_{n}" for condition in CONDITIONS for snr in SNRS
+                    for n in range(16 if condition == "short" else 7)}
     if rows.keys() != expected:
         raise ValueError(f"{path}: {len(expected - rows.keys())} missing, {len(rows.keys() - expected)} extra")
     return rows
@@ -73,32 +74,39 @@ def run_samples(exe, target, rate, samples):
     return vail(exe, target)
 
 
-def baseline(manifest, exe, output):
+def baseline(manifest, exe, output, static=False):
     import numpy as np
     from scipy.signal import resample_poly
-    from cwskimmer_play import convert, LEAD, TAIL
+    from cwskimmer_play import convert, static_pads, LEAD, TAIL
     fingerprint = checksum(exe)
     with TemporaryDirectory() as directory:
         recorder = Path(directory) / "recorder.wav"
         control = Path(directory) / "control.wav"
         rows = []
-        for key, item in keyed(manifest).items():
+        for number, (key, item) in enumerate(keyed(manifest).items(), 1):
             path = manifest.parent / item["wav"]
-            convert(path, recorder)
+            convert(path, recorder, static)
             playback = record_samples(recorder)
             with wave.open(str(path)) as source:
                 if source.getframerate() != 8000:
                     raise ValueError(f"expected 8 kHz source {path}")
                 samples = np.frombuffer(source.readframes(source.getnframes()), "<i2")
-            lead, tail = 8000 * LEAD, 8000 * TAIL
             digest = checksum(path)
-            rows.append(dict(id=key, sha256=digest, playback=checksum(recorder), vail_exe=fingerprint,
+            if static:
+                lead, tail = static_pads(path)
+            else:
+                lead = np.zeros(8000 * LEAD, dtype="<i2")
+                tail = np.zeros(8000 * TAIL, dtype="<i2")
+            noise = with_noise(samples, digest, len(lead), len(tail))
+            rows.append(dict(id=key, sha256=digest, playback=checksum(recorder), vail_exe=fingerprint, static=static,
                              vail=vail(exe, path), control=run_samples(exe, control, 6000, playback),
-                             pad=run_samples(exe, control, 8000, np.pad(samples, (lead, tail))),
-                             noise=run_samples(exe, control, 8000, with_noise(samples, digest, lead, tail)),
-                             lead=run_samples(exe, control, 8000, np.pad(samples, (lead, 0))),
-                             tail=run_samples(exe, control, 8000, np.pad(samples, (0, tail))),
+                             pad=run_samples(exe, control, 8000, np.concatenate((lead, samples, tail))),
+                             noise=run_samples(exe, control, 8000, noise),
+                             lead=run_samples(exe, control, 8000, np.concatenate((lead, samples))),
+                             tail=run_samples(exe, control, 8000, np.concatenate((samples, tail))),
                              roundtrip=run_samples(exe, control, 8000, resample_poly(playback, 4, 3))))
+            if number % 48 == 0:
+                print(number, "Vail recordings", flush=True)
     save(rows, output)
 
 
@@ -108,39 +116,105 @@ def save(rows, output):
     tmp.replace(output)
 
 
-def combine(manifest, baseline_path, readout_path, output):
+def sample_ids():
+    return {f"{condition}_{snr}_0" for condition in CONDITIONS for snr in (10, -10, -12, -14)}
+
+
+def add_checks(rows, manifest, refs, skimmer_rows, checks):
+    """Verify the isolated rerun and the common PCM prefix of the 15 s rerun."""
+    from cwskimmer_play import convert, LONG_TAIL, RATE
+    solo, extended = (keyed(path, sample_ids()) for path in checks)
+    with TemporaryDirectory() as directory:
+        short = Path(directory) / "short.wav"
+        long = Path(directory) / "long.wav"
+        for row in rows:
+            key = row["id"]
+            if key not in solo:
+                continue
+            for name, result, seconds in (("solo", solo[key], 4), ("extended", extended[key], LONG_TAIL)):
+                if not result["static"] or result["tail_seconds"] != seconds or result["exe"] != skimmer_rows[key]["exe"]:
+                    raise ValueError(f"unexpected {name} configuration on {key}")
+                if result["sha256"] != row["sha256"] or result["duration"] != row["duration"]:
+                    raise ValueError(f"different {name} source on {key}")
+                row[name] = {k: result[k] for k in ("playback", "seconds", "attempt", "frames", "skimmer", "edge")}
+            source = manifest.parent / refs[key]["wav"]
+            convert(source, short, True)
+            convert(source, long, True, LONG_TAIL)
+            if checksum(short) != row["playback"] or checksum(long) != extended[key]["playback"]:
+                raise ValueError(f"unexpected check WAV hash on {key}")
+            with wave.open(str(short)) as a, wave.open(str(long)) as b:
+                if b.getnframes() - a.getnframes() != RATE * (LONG_TAIL - 4):
+                    raise ValueError(f"unexpected extended length on {key}")
+                if a.readframes(a.getnframes()) != b.readframes(a.getnframes()):
+                    raise ValueError(f"different PCM in extended check on {key}")
+
+
+def combine(manifest, baseline_path, readout_path, output, checks=None):
     refs, vail_rows, skimmer_rows = map(keyed, (manifest, baseline_path, readout_path))
     rows = []
     for key, item in refs.items():
         v = vail_rows[key]
         s = skimmer_rows[key]
+        if v.get("static", False) != s.get("static", False) or s.get("tail_seconds", 4) != 4:
+            raise ValueError(f"padding mismatch on {key}")
         if v["sha256"] != s["sha256"] or v["playback"] != s["playback"]:
             raise ValueError(f"audio mismatch on {key}")
         if checksum(manifest.parent / item["wav"]) != v["sha256"]:
             raise ValueError(f"source changed on {key}")
         rows.append(dict(id=key, cond=item["cond"], snr=item["snr"], text=item["text"],
                          sha256=v["sha256"], playback=v["playback"], vail=v["vail"], control=v["control"],
-                         pad=v["pad"], noise=v["noise"], lead=v["lead"], tail=v["tail"], roundtrip=v["roundtrip"],
+                         pad=v["pad"], lead=v["lead"], tail=v["tail"], roundtrip=v["roundtrip"],
                          skimmer=s["skimmer"], edge=s["edge"], frames=s["frames"],
                          duration=s["duration"], seconds=s["seconds"], peak=s["peak"], attempt=s["attempt"]))
+        if "noise" in v:
+            rows[-1]["noise"] = v["noise"]
+        if v.get("static"):
+            rows[-1]["static"] = True
     for items, key in ((vail_rows, "vail_exe"), (skimmer_rows, "exe")):
         hashes = {r[key] for r in items.values()}
         if len(hashes) != 1:
             raise ValueError("mixed executable versions")
         print(key, hashes.pop())
-    for row in rows:
-        validate(row)
+    if checks:
+        add_checks(rows, manifest, refs, skimmer_rows, checks)
+    validate_set(rows)
     save(rows, output)
+
+
+def validate_set(items):
+    if len({i.get("static", False) for i in items}) != 1:
+        raise ValueError("mixed padding methods")
+    # The first published silence run predates the extra Vail-only noise control.
+    if len({"noise" in i for i in items}) != 1:
+        raise ValueError("incomplete noise control")
+    checks = {i["id"] for i in items if "extended" in i or "solo" in i}
+    if checks and checks != sample_ids():
+        raise ValueError("incomplete timing sample")
+    for item in items:
+        validate(item)
 
 
 def validate(item):
     key = item["id"]
     if key.rsplit("_", 1)[0] != f"{item['cond']}_{item['snr']}":
         raise ValueError(f"inconsistent condition or SNR on {key}")
-    for field in ("vail", "control", "pad", "noise", "lead", "tail", "roundtrip", "text"):
+    for field in ("vail", "control", "pad", "lead", "tail", "roundtrip", "text"):
         if not isinstance(item[field], str):
             raise ValueError(f"invalid {field} on {key}")
-    if abs(item["seconds"] - item["duration"] - 5) > 1.2:
+    if "noise" in item and not isinstance(item["noise"], str):
+        raise ValueError(f"invalid noise on {key}")
+    validate_capture(key, item, item["duration"], 4)
+    if "solo" in item or "extended" in item:
+        if not item.get("static") or "solo" not in item or "extended" not in item:
+            raise ValueError(f"incomplete static checks on {key}")
+        if item["solo"]["playback"] != item["playback"]:
+            raise ValueError(f"different isolated playback on {key}")
+        validate_capture(key, item["solo"], item["duration"], 4)
+        validate_capture(key, item["extended"], item["duration"], 15)
+
+
+def validate_capture(key, item, duration, tail):
+    if abs(item["seconds"] - duration - 1 - tail) > 1.2:
         raise ValueError(f"playback duration mismatch on {key}")
     if not item["frames"] or item["frames"][-1]["at"] >= item["seconds"]:
         raise ValueError(f"missing or mistimed audit frames on {key}")
@@ -175,14 +249,55 @@ def check_earlier_labels(items, final):
           "fewer edits on", sum(a[0] < b[0] for a, b in zip(best, final)), "files")
 
 
+def timing_report(items, field=None):
+    offsets = (0, 1, 2.3, 4, 8, 12) if field == "extended" else (0, 1, 2.3)
+    stop = 15 if field == "extended" else 4
+    captures = [i[field] if field else i for i in items]
+    print(field or "primary", len(items), "recordings")
+    for n, seconds in enumerate((*offsets, stop)):
+        texts = {}
+        for item, capture in zip(items, captures):
+            if seconds == stop:
+                texts[item["id"]] = capture["skimmer"]
+            else:
+                # The last audit frames are the fixed offsets after the source WAV.
+                frame = capture["frames"][n - len(offsets)]
+                if abs(frame["at"] - item["duration"] - 1 - seconds) > .5:
+                    raise ValueError(f"mistimed {seconds} s snapshot on {item['id']}")
+                texts[item["id"]] = frame["labels"]
+        scores = V.score(items, texts)
+        if seconds == 4:
+            at_four = scores
+        print(seconds, "s", sum(s[0] for s in scores), "edits, CER", round(V.cer(scores), 4))
+        if seconds > 4:
+            print("fewer / more edits than at 4 s", sum(a[0] < b[0] for a, b in zip(scores, at_four)),
+                  sum(a[0] > b[0] for a, b in zip(scores, at_four)))
+
+
+def static_report(items, scores):
+    for field in ("pad", "control"):
+        print(field, "minus original Vail in points, 95% interval",
+              *[round(n, 4) for n in V.against(items, scores["vail"], scores[field])])
+    timing_report(items)
+    checks = [i for i in items if "extended" in i]
+    if checks:
+        print("Isolated rerun changed labels on", sum(i["solo"]["skimmer"] != i["skimmer"] for i in checks))
+        timing_report(checks)
+        timing_report(checks, "solo")
+        timing_report(checks, "extended")
+
+
 def report(path):
     items = list(keyed(path).values())
-    for item in items:
-        validate(item)
+    validate_set(items)
+    print("Padding", "static" if items[0].get("static") else "silence")
     audit(items)
     scores = {name: V.score(items, {i["id"]: i[name] for i in items})
-              for name in ("vail", "control", "skimmer", "lead", "tail", "pad", "noise", "roundtrip")}
+              for name in ("vail", "control", "skimmer", "lead", "tail", "pad", "noise", "roundtrip")
+              if name in items[0]}
     check_earlier_labels(items, scores["skimmer"])
+    if items[0].get("static"):
+        static_report(items, scores)
     for name, rows in scores.items():
         print(name, "edits, symbols, edits with spaces, symbols with spaces", *map(sum, zip(*rows)),
               "perfect", sum(r[0] == 0 for r in rows), "empty", sum(not i[name] for i in items),
@@ -207,17 +322,24 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
     p.add_argument("--manifest", type=Path)
+    p.add_argument("--static", action="store_true", help="use the static playback margins with --decode")
+    p.add_argument("--checks", type=Path, nargs=2, metavar=("SOLO", "EXTENDED"),
+                   help="include the two 36-clip static checks with --combine")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--decode", type=Path, metavar="VAIL_DECODE")
     mode.add_argument("--combine", nargs=2, type=Path, metavar=("VAIL", "SKIMMER"))
     args = p.parse_args()
+    if args.static and not args.decode:
+        p.error("--static is only needed with --decode")
+    if args.checks and not args.combine:
+        p.error("--checks requires --combine")
     if (args.decode or args.combine) and not args.manifest:
         p.error("--manifest is needed to make transcripts")
     if args.decode:
-        baseline(args.manifest, args.decode.resolve(), args.output)
+        baseline(args.manifest, args.decode.resolve(), args.output, args.static)
         return
     if args.combine:
-        combine(args.manifest, *args.combine, args.output)
+        combine(args.manifest, *args.combine, args.output, args.checks)
     report(args.output)
 
 

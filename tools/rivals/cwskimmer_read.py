@@ -128,7 +128,7 @@ def labels(path, edge):
 
 
 def transcribe(folder, record):
-    if abs(record["seconds"] - record["duration"] - 5) > 1.2:
+    if abs(record["seconds"] - record["duration"] - 1 - record.get("tail", 4)) > 1.2:
         raise ValueError("playback duration mismatch")
     for name, playing in (("start", True), ("end", False)):
         with Image.open(folder / (name + ".png")) as image:
@@ -181,6 +181,7 @@ def main():
             raise ValueError(f"{folder}: {exc}") from exc
         rows.append(dict(id=item["id"], sha256=record["sha256"], playback=record["playback"],
                          exe=record["exe"], skimmer=texts, edge=edge, frames=frames,
+                         static=record.get("static", False), tail_seconds=record.get("tail", 4),
                          duration=record["duration"], seconds=record["seconds"],
                          peak=record["peak"], attempt=record["attempt"]))
     tmp = args.output.with_suffix(".tmp")
