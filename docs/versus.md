@@ -520,7 +520,8 @@ what else it has to hold. The containers take the libraries that their system ha
 ## Thanks
 
 This comparison stands on the work of others. Thank you to the authors of the nineteen decoders [above](#the-decoders) for publishing code
-that can be run and read, most of it with models, tests and results.
+that can be run and read, most of it with models, tests and results. Thank you also to **Alex Shovkoplyas (VE3NEA, Afreet Software)** for
+[CW Skimmer](https://www.dxatlas.com/CwSkimmer/), whose free trial made its [separate measurement](cw-skimmer.md) possible.
 
 **Eight of the eleven test sets are theirs as well.** They are what makes this a fair test, because a decoder that is only measured on sets
 of its own maker proves little:

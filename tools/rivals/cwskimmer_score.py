@@ -55,6 +55,16 @@ def record_samples(source):
         return np.rint(values / 256).clip(-32768, 32767)
 
 
+def with_noise(samples, digest, lead, tail):
+    """The same margins filled with white noise at the median level of the clip's own spectrum. digest: the seed."""
+    import numpy as np
+    n, window = 4096, np.hanning(4096)
+    power = np.abs(np.fft.rfft(samples[:len(samples) // n * n].reshape(-1, n) * window, axis=1)) ** 2
+    level = np.sqrt(np.median(power) / np.log(2) / np.sum(window ** 2))
+    draw = np.random.default_rng(int(digest[:8], 16))
+    return np.concatenate([draw.normal(0, level, lead), samples, draw.normal(0, level, tail)])
+
+
 def run_samples(exe, target, rate, samples):
     import numpy as np
     with wave.open(str(target), "wb") as out:
@@ -81,9 +91,11 @@ def baseline(manifest, exe, output):
                     raise ValueError(f"expected 8 kHz source {path}")
                 samples = np.frombuffer(source.readframes(source.getnframes()), "<i2")
             lead, tail = 8000 * LEAD, 8000 * TAIL
-            rows.append(dict(id=key, sha256=checksum(path), playback=checksum(recorder), vail_exe=fingerprint,
+            digest = checksum(path)
+            rows.append(dict(id=key, sha256=digest, playback=checksum(recorder), vail_exe=fingerprint,
                              vail=vail(exe, path), control=run_samples(exe, control, 6000, playback),
                              pad=run_samples(exe, control, 8000, np.pad(samples, (lead, tail))),
+                             noise=run_samples(exe, control, 8000, with_noise(samples, digest, lead, tail)),
                              lead=run_samples(exe, control, 8000, np.pad(samples, (lead, 0))),
                              tail=run_samples(exe, control, 8000, np.pad(samples, (0, tail))),
                              roundtrip=run_samples(exe, control, 8000, resample_poly(playback, 4, 3))))
@@ -108,7 +120,7 @@ def combine(manifest, baseline_path, readout_path, output):
             raise ValueError(f"source changed on {key}")
         rows.append(dict(id=key, cond=item["cond"], snr=item["snr"], text=item["text"],
                          sha256=v["sha256"], playback=v["playback"], vail=v["vail"], control=v["control"],
-                         pad=v["pad"], lead=v["lead"], tail=v["tail"], roundtrip=v["roundtrip"],
+                         pad=v["pad"], noise=v["noise"], lead=v["lead"], tail=v["tail"], roundtrip=v["roundtrip"],
                          skimmer=s["skimmer"], edge=s["edge"], frames=s["frames"],
                          duration=s["duration"], seconds=s["seconds"], peak=s["peak"], attempt=s["attempt"]))
     for items, key in ((vail_rows, "vail_exe"), (skimmer_rows, "exe")):
@@ -125,7 +137,7 @@ def validate(item):
     key = item["id"]
     if key.rsplit("_", 1)[0] != f"{item['cond']}_{item['snr']}":
         raise ValueError(f"inconsistent condition or SNR on {key}")
-    for field in ("vail", "control", "pad", "lead", "tail", "roundtrip", "text"):
+    for field in ("vail", "control", "pad", "noise", "lead", "tail", "roundtrip", "text"):
         if not isinstance(item[field], str):
             raise ValueError(f"invalid {field} on {key}")
     if abs(item["seconds"] - item["duration"] - 5) > 1.2:
@@ -169,7 +181,7 @@ def report(path):
         validate(item)
     audit(items)
     scores = {name: V.score(items, {i["id"]: i[name] for i in items})
-              for name in ("vail", "control", "skimmer", "lead", "tail", "pad", "roundtrip")}
+              for name in ("vail", "control", "skimmer", "lead", "tail", "pad", "noise", "roundtrip")}
     check_earlier_labels(items, scores["skimmer"])
     for name, rows in scores.items():
         print(name, "edits, symbols, edits with spaces, symbols with spaces", *map(sum, zip(*rows)),

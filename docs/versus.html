@@ -75,7 +75,7 @@ table{border-collapse:separate;border-spacing:2px;font-variant-numeric:tabular-n
 <header class="band head"><div class="in">
 <div class="lead">
 <div><h1>The best Morse decoder of the 20 we could run</h1>
-<p>Vail and 19 other decoders copied the same recordings, with no hint of pitch, speed or text. Vail made the fewest errors overall, and by far the fewest on weak signals. Whether it is the best on the planet is still open: CW Skimmer, MRP40, CwGet and Morse Expert are closed programs that were not run.</p></div>
+<p>Vail and 19 other decoders copied the same recordings, with no hint of pitch, speed or text. Vail made the fewest errors overall, and by far the fewest on weak signals. Whether it is the best on the planet is still open: MRP40, CwGet and Morse Expert are closed programs that were not run, and <a href="https://github.com/TheRealKamisama/vail-decoder/blob/main/docs/cw-skimmer.md">CW Skimmer has read only one of the 11 sets</a>, a synthetic one of vail's own, on which vail made far fewer errors.</p></div>
 <div class="nums"><p>Errors per 100 characters, average of 11 test sets</p><dl class="score" id="score"></dl></div>
 </div>
 <div class="tape" id="tape"></div>
@@ -149,9 +149,10 @@ table{border-collapse:separate;border-spacing:2px;font-variant-numeric:tabular-n
 </div></section>
 
 <section class="band" id="method"><div class="in two">
-<div><h2>Not run, so not beaten</h2>
+<div><h2>Not run, or only in part</h2>
 <ul class="list">
-<li><b>CW Skimmer, MRP40 and CwGet</b> are closed programs for Windows, and <b>Morse Expert</b> is one for Android. CW Skimmer is the one that most operators measure others by. Until it copies these recordings, nobody can call vail the best on the planet.</li>
+<li><b>MRP40 and CwGet</b> are closed programs for Windows, and <b>Morse Expert</b> is one for Android.</li>
+<li><b>CW Skimmer</b>, the one that most operators measure others by, has read one set of the 11, the weak and disturbed recordings, which are of vail's own making. It had 32.7 errors per 100 characters. Vail had 14.7 on the same input, which had silence added to it, and 6.6 on the original files. <a href="https://github.com/TheRealKamisama/vail-decoder/blob/main/docs/cw-skimmer.md">How it was measured.</a> Until it copies the recordings off the air too, nobody can call vail the best on the planet.</li>
 <li><b>ag1le/cwdecoder</b> and <b>cwvista</b> were found on 26 December 2026, after the survey. They have not been run yet.</li>
 <li><b>MorseNet</b> publishes no weights, and <b>MorseAngel</b> and <b>RSCW</b> have to be told the speed.</li>
 <li>Several newer apps run on engines that are in the table, such as DeepCW and libmorsedec. Many small hobby projects on GitHub were not tried.</li>
@@ -172,7 +173,7 @@ table{border-collapse:separate;border-spacing:2px;font-variant-numeric:tabular-n
 <h2>Thanks</h2>
 <div class="two">
 <div>
-<p>This page stands on the work of others. Thank you to everybody in <a href="#what">the table above</a> for publishing a decoder that can be run and read, most of them with models, tests and results.</p>
+<p>This page stands on the work of others. Thank you to everybody in <a href="#what">the table above</a> for publishing a decoder that can be run and read, most of them with models, tests and results. Thank you also to Alex Shovkoplyas (VE3NEA, Afreet Software) for <a href="https://www.dxatlas.com/CwSkimmer/">CW Skimmer</a>, whose free trial made its measurement possible.</p>
 <p><b>Eight of the 11 test sets are their work too.</b> They are what makes this a fair test: a decoder that is only measured on sets of its own maker proves little.</p>
 </div>
 <ul class="list" style="margin-top:12px">
