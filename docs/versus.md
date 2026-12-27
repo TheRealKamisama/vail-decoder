@@ -66,9 +66,12 @@ December 2026 in [Corrections](#corrections).
 | x6x00 | rongunn-hue, on work by Guru-RF and gdyuldin | [rongunn-hue/cw-decoder-lab](https://github.com/rongunn-hue/cw-decoder-lab) (4944284) | LGPL-2.1-or-later | the front end of the OpenX6X00 firmware with a beam search over words |
 | old vail | TheRealKamisama | this repository, `main` d922c2f | GPL-3.0-or-later | the decoder before this one |
 
+[CW Skimmer 2.1 on the synthetic test half](cw-skimmer.md) covers 576 files played through its I/Q Recorder on Windows.
+It includes a vail control using the same resampled and padded signal. The tables here cover the original eleven-set comparison.
+
 Not run, and so not beaten:
 
-- **CW Skimmer, MRP40, CwGet**: closed programs for Windows. **Morse Expert**: closed, for Android.
+- **MRP40, CwGet** are closed programs for Windows. **Morse Expert** is a closed program for Android.
 - **MorseNet** publishes no weights, and **VE3NEA's DeepCW** is a set of research notebooks.
 - **ag1le/cwdecoder** (7108c43) and **cwvista** (6ed699e) were found on 2026-12-26, when this comparison was finished, and have not been
   run. Of `manta` there is a newer version than the one measured.

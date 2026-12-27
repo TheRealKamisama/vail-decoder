@@ -68,9 +68,10 @@ What is not won:
   cwformer does, but it cannot tell which one is meant, and cwformer was trained to. In the same way, with a second station on top of a clip
   off the air, vail often copies the wrong one: 43.6, against 27.8 for cwformer and 6.7 for morse_rs with all its channels.
 - **Word spaces** are left out of the table. With them counted, cwformer is better on clips off the air (3.1 against 4.0).
-- **Closed programs** could not be run: CW Skimmer, MRP40, CwGet, Morse Expert. Nothing is claimed about them.
+- **Closed programs.** MRP40, CwGet and Morse Expert remain untested.
 
-So vail is the best of the twenty that could be run, and whether it is the best of all is open until CW Skimmer reads the same recordings.
+vail has the lowest average of the twenty programs above. A separate [CW Skimmer comparison](docs/cw-skimmer.md) covers
+the 576 weak and disturbed synthetic recordings, including the effect of the recorder's input format and added silence.
 
 Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md), and also
 [what this section said wrongly](docs/versus.md#corrections) before 27 December 2026.
