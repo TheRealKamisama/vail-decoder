@@ -45,6 +45,7 @@ Scoring used the entire reference text, including every character at both ends.
 | 8 kHz, 1 s before | 1,609 | 11.47% | 11.02% | 380 | 17 |
 | 8 kHz, 4 s after | 1,394 | 9.94% | 9.38% | 384 | 34 |
 | 8 kHz, both margins | 2,052 | 14.63% | 14.22% | 374 | 58 |
+| 8 kHz, both margins filled with noise instead of zeros | 1,083 | 7.72% | 7.00% | 387 | 2 |
 | Recorder signal resampled back to 8 kHz with `resample_poly` | 2,037 | 14.53% | 14.11% | 374 | 57 |
 | Recorder signal passed to Vail at 6 kHz | 2,064 | 14.72% | 14.40% | 365 | 57 |
 
@@ -52,6 +53,11 @@ Adding both margins at 8 kHz cost 1,128 edits. The clips at −10 dB or weaker a
 and all 58 empty outputs. For example, Vail copied `short_-10_8` as `R 636 TU` on the original file and
 returned an empty string with both margins. The full recorder conversion added another 12 edits in aggregate.
 Individual files can change in either direction.
+
+The loss comes from the zeros and hardly from the longer files. With white noise in the same margins, at the median level of
+each clip's own spectrum, Vail made 1,083 edits and left two files empty. Its running estimate of the noise falls through
+digital silence, and ordinary noise then passes for clicks. This is a weakness of the Vail revision measured here. Skimmer has not
+been played with noise in the margins, so whether the zeros cost it anything is unknown.
 
 [`vail_decode`](../tools/vail_decode.c) processes zeros in the WAV as part of the recording before it calls
 `API_Flush`. It then prints [the current channel’s text](../src/api.c). An empty final string alone cannot tell
@@ -141,7 +147,7 @@ python tools/rivals/cwskimmer_score.py docs/cw-skimmer-synthetic.jsonl
 ```
 
 Each row includes the reference (`text`), original and recorder WAV hashes (`sha256`, `playback`),
-Vail’s six transcripts (`vail`, `lead`, `tail`, `pad`, `roundtrip`, `control`), final labels (`skimmer`),
+Vail’s seven transcripts (`vail`, `lead`, `tail`, `pad`, `noise`, `roundtrip`, `control`), final labels (`skimmer`),
 clipped edges (`edge`) and earlier snapshots (`frames`). Timing is in seconds. `duration` excludes the added
 silence, `seconds` includes it and `peak` is the gain divisor. `attempt` counts from the most recent worker run.
 
@@ -168,6 +174,9 @@ python tools/rivals/cwskimmer_score.py build/results.jsonl --manifest $manifest 
 The generator writes both halves. Only the test manifest goes to the decoders. Rerun the playback command to
 resume missing checkpoints with the same inputs and settings. Use `--exe` on the playback command for a custom
 Skimmer path. Set `--jobs 1` if real-time playback falls behind.
+
+The `noise` transcripts were added afterwards from a Linux build of the same Vail revision, which also reproduced
+all 576 `vail` and all 576 `pad` transcripts.
 
 | Executable | SHA-256 used in this run |
 | --- | --- |

@@ -102,6 +102,9 @@ This comparison stands on the work of others. Thank you to everybody who publish
 - [multimon-ng](https://github.com/EliasOenal/multimon-ng) by Elias Önal and others, on multimon by Thomas Sailer
 - [cw-decoder-lab](https://github.com/rongunn-hue/cw-decoder-lab) by rongunn-hue, on OpenX6X00 by Guru-RF
 
+Thank you also to Alex Shovkoplyas (VE3NEA, Afreet Software) for [CW Skimmer](https://www.dxatlas.com/CwSkimmer/), whose free trial made
+its [separate measurement](docs/cw-skimmer.md) possible.
+
 **Eight of the eleven test sets are their work too**, and they are what makes this a fair test. The clips off the air, and the same made
 worse, are from MorseDecode, the radio test is CWformer's, and five sets come from the generators that pi-cw, MorseDecode, morseformer,
 morse-rs and CWformer test themselves with. The recordings in them were made by many more: DK3QN, PE0FKO and KC2LRC for the radio test,
