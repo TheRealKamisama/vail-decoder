@@ -1070,6 +1070,26 @@ static void test_joint(void)
         API_Free(h);
         vail_fe_free(fe);
     }
+    {   /* a weak station between two times in which the input is muted, with nothing or a last bit of noise in them: its text is there
+         * from the start, and stays when the noise ends */
+        static int16_t b[8000 * 40], all[8000 * 48];
+        int bits;
+        for (bits = 0; bits < 2; bits++) {
+            vail_fe *fe = vail_fe_new();
+            vail_api *h = API_New();
+            long m = keyed_audio("CQ CQ DE K1ABC K1ABC K", 22, 700, b, 8000 * 40), n = m + 8000 * 6, q;
+            for (q = 0; q < n; q++) {
+                int in = q >= 8000 * 2 && q < 8000 * 2 + m;
+                all[q] = (int16_t)(in ? lrint(b[q - 8000 * 2] / 30.0 + 3000.0 * (t_urand() - 0.5)) : bits ? lrint(2.0 * (t_urand() - 0.5)) : 0);
+            }
+            joint_feed(fe, h, all, n, 0);
+            joint_end(fe, h);
+            vail_current_text(h, text, sizeof text);
+            CHECK(strstr(text, "K1ABC K1ABC") != NULL, "a weak station between muted times (%d): '%s'", bits, text);
+            API_Free(h);
+            vail_fe_free(fe);
+        }
+    }
     {   /* a weaker station 60 Hz from two strong ones, which begin when it does after a time of noise: it is not taken for their keying */
         static int16_t b[8000 * 36], all[8000 * 40];
         static const struct { const char *text; double wpm; int hz, part; } st[] = {
