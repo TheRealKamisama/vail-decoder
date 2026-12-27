@@ -67,7 +67,8 @@ December 2026 in [Corrections](#corrections).
 | old vail | TheRealKamisama | this repository, `main` d922c2f | GPL-3.0-or-later | the decoder before this one |
 
 [CW Skimmer 2.1 on the synthetic test half](cw-skimmer.md) covers 576 files played through its I/Q Recorder on Windows.
-It includes a vail control using the same resampled and padded signal. The tables here cover the original eleven-set comparison.
+It includes a vail control using the same resampled and padded signal. A [second run with static](cw-skimmer-static.md)
+tested the effect of silence and checked Skimmer with extra time and a single worker. The tables here cover the original eleven-set comparison.
 
 Not run, and so not beaten:
 

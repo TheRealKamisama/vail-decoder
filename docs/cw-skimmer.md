@@ -1,13 +1,16 @@
 # CW Skimmer on Vail’s synthetic test half
 
-On 576 recordings, **CW Skimmer 2.1 had a character error rate (CER) of 32.72%** on its final Raw Text display.
+The [follow-up with generated static](cw-skimmer-static.md) repeated all 576 recordings with noise in the
+one-second lead and four-second tail. CW Skimmer scored 32.73% and Vail 7.50% on that recorder signal.
+
+With silent margins, **CW Skimmer 2.1 had a character error rate (CER) of 32.72%** on its final Raw Text display.
 Vail scored **14.72%** on the recorder signal rounded to 16 bits and **6.59%** on the original WAVs.
 Lower is better. The difference between those two Vail runs comes mostly from adding silence to the files.
 
 The [eleven-set comparison](versus.md#average) gives each set the same weight. Vail’s 8.22% is the mean
 when it chooses its own station. The 6.59% here reproduces [its synthetic result](versus.md#test-halves).
-Calculating an eleven-set average for CW Skimmer would require ten more measurements. Its response to removing
-the extra silence is also unknown. Vail’s change in error rate cannot supply either of those missing measurements.
+Calculating an eleven-set average for CW Skimmer would require ten more measurements. Both Skimmer runs used
+five extra seconds of audio. Skimmer’s score on unpadded files remains unmeasured.
 
 ## Results
 
@@ -56,8 +59,9 @@ Individual files can change in either direction.
 
 The loss comes from the zeros and hardly from the longer files. With white noise in the same margins, at the median level of
 each clip's own spectrum, Vail made 1,083 edits and left two files empty. Its running estimate of the noise falls through
-digital silence, and ordinary noise then passes for clicks. This is a weakness of the Vail revision measured here. Skimmer has not
-been played with noise in the margins, so whether the zeros cost it anything is unknown.
+digital silence, and ordinary noise then passes for clicks. This is a weakness of the Vail revision measured here.
+The [paired rerun](cw-skimmer-static.md) used the generator’s background level and receiver filtering.
+Replacing the zeros with that noise changed Skimmer’s total by two edits.
 
 [`vail_decode`](../tools/vail_decode.c) processes zeros in the WAV as part of the recording before it calls
 `API_Flush`. It then prints [the current channel’s text](../src/api.c). An empty final string alone cannot tell
@@ -104,8 +108,9 @@ The final-display method can miss text that a person following a moving signal m
 
 The script saved 1,303 additional snapshots, every ten seconds during the clip and once about 2.3 seconds
 into the added silence. That last snapshot and the stopped recorder at four seconds gave identical label lists
-on all 576 files. This checks the last 1.7 seconds of waiting. The effect of the first 2.3 seconds and the
-leading second on Skimmer remains unmeasured.
+on all 576 files. This checks the last 1.7 seconds of waiting with silence.
+The [static run](cw-skimmer-static.md#checks-on-cw-skimmer) also sampled the end of the source WAV
+and checked the effect of waiting up to 15 seconds on a subset.
 
 As a post-hoc check, letting the reference choose the best single label from **any** saved frame reduced
 Skimmer’s total to 4,467 edits (31.86% CER), improving 30 files. This optimistic score uses hindsight to
