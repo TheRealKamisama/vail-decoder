@@ -1,8 +1,17 @@
 # CW Skimmer and Vail with generated static
 
-Replacing the silent margins with background noise brought Vail’s character error rate (CER) from **14.72% to
-7.50%** on the recorder signal. The original 8 kHz files gave **6.59%**. CW Skimmer scored **32.73%** with static
-and 32.72% with silence. All scores cover the same 576 synthetic test recordings and 14,022 keyed symbols.
+On 28 December 2026 (UTC+13) we repeated the [first CW Skimmer comparison](cw-skimmer.md) on all 576 synthetic
+test recordings. We replaced one second of digital silence before each recording and four seconds after
+it with generated background noise. We also tested whether reading Skimmer later or running it alone
+would recover more text.
+
+## Findings
+
+On the same 6 kHz recorder signal, **Vail made 1,051 errors (7.50%) and CW Skimmer made 4,590 (32.73%)**
+across 14,022 keyed symbols. Replacing silence with static cut Vail’s character error rate (CER) from
+14.72% to 7.50%. On the 520 single-sender clips, Vail came within 0.04 percentage points of its
+original result. Skimmer made two more errors with static. On a fixed subset of 36 recordings,
+no file had fewer Skimmer errors at 8, 12 or 15 seconds than at 4 seconds.
 
 | Input | Vail CER | CW Skimmer CER | Vail empty | Skimmer empty |
 | --- | ---: | ---: | ---: | ---: |
@@ -11,32 +20,47 @@ and 32.72% with silence. All scores cover the same 576 synthetic test recordings
 | 6 kHz recorder signal with silence | 14.72% | 32.72% | 57 | 10 |
 | 6 kHz recorder signal with static | **7.50%** | **32.73%** | 1 | 12 |
 
-The 6 kHz rows use the same signal for both programs. CW Skimmer reads 24-bit PCM and Vail takes those
-samples rounded to 16 bits. Each empty output costs a deletion for every reference symbol. The scorer
-uses Vail’s own final choice of station and gives Skimmer the complete final label nearest the reference,
-as in the [first comparison](cw-skimmer.md#method).
+With static at 6 kHz, Vail had fewer errors on 367 recordings, Skimmer on 9 and they tied on 200. The gap
+was **25.24 percentage points** (95% paired bootstrap interval 22.65 to 27.78). Vail copied 384 files
+perfectly and Skimmer 195. Counting word spaces gave 6.77% and 32.05% CER respectively.
 
-On the static recorder input, Vail made 1,051 edits and Skimmer made 4,590. Vail had fewer errors on
-367 files, Skimmer on 9 and they tied on 200. The gap was **25.24 percentage points** (95% paired bootstrap
-interval 22.65 to 27.78). Vail copied 384 files perfectly and Skimmer 195. Including word spaces gave
-6.77% and 32.05% CER respectively.
+The [README chart](../README.md#against-other-decoders) plots Vail on the original 8 kHz WAVs and
+`CW Skimmer 2.1*` on the 6 kHz recorder WAVs with static. For a comparison on the same audio, use
+the last row above or the **Vail 6 kHz** and **Skimmer static** columns in the
+[breakdown by signal strength](cw-skimmer-static.md#signal-strength-and-conditions). The results cover one synthetic set.
+Vail’s [8.22% average](versus.md#average) gives equal weight to eleven sets.
 
-Skimmer’s final label lists changed on 125 files relative to the silence run, but the net difference
-was just two extra edits. Its CER changed by +0.014 percentage points (95% interval −0.55 to +0.60).
-The intervals use 4,000 resamples of whole files with replacement. They describe variation across this set.
+### What changed on individual recordings
 
-## Why Vail still differs from the original
+We paired the two 6 kHz runs by recording ID. Each count below compares a decoder with its own
+silent-margin result. A negative change in CER means fewer errors with static.
+
+| Decoder | Fewer errors | Same count | More errors | Change in edits | CER change in percentage points (95% interval) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vail | 126 | 428 | 22 | −1,013 | −7.22 (−8.94 to −5.53) |
+| CW Skimmer | 49 | 482 | 45 | +2 | +0.014 (−0.55 to +0.60) |
+
+Vail returned text on 56 of the 57 recordings it had left blank. On those 57 files, errors fell from
+1,208 to 394, accounting for 814 of the 1,013 edits saved. On `short_-10_8`, for example, Vail went from
+an empty string to the exact reference `R 636 TU`. Skimmer read `R636TU` with static, also perfect
+under the scoring rule that ignores spaces.
+
+Skimmer’s final label lists changed on 125 recordings. Improvements removed 122 edits and regressions
+added 124. All ten previously blank displays stayed blank and two more ended blank. The 12 blanks
+account for 243 of Skimmer’s 4,590 errors.
+
+### Why Vail still differs from the original
 
 Vail made 127 more edits than on the original WAVs, a difference of 0.91 percentage points
-(paired 95% interval 0.09 to 1.84). Of the 1,140 extra errors with silence, replacing it with static
-removed 1,013. All 576 original Vail transcripts matched the previous run.
+(paired 95% interval 0.09 to 1.84). Static eliminated 1,013 of the 1,140 extra errors observed with
+silence. All 576 original Vail transcripts matched the previous run.
 
 | Recordings | Files | Symbols | Original edits | Static edits at 6 kHz | Original CER | Static CER |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | One sender | 520 | 12,419 | 769 | 764 | 6.19% | 6.15% |
 | Second station present (`qrm`) | 56 | 1,603 | 155 | 287 | 9.67% | 17.90% |
 
-The 56 two-station files account for the entire net increase. For example, on `qrm_-6_3` Vail returned
+The 56 two-station files added 132 errors while the other 520 saved five. For example, on `qrm_-6_3` Vail returned
 `CQ CQ DE W1KO W1KO PSE K` on the original and `VVV TEST DE OK1XYZ OK1XYZ AR` with static.
 That second message is the interfering station in the [generator](../tools/versus_sets.py). The extra
 audio can change which signal supplies the final text.
@@ -45,13 +69,72 @@ At 8 kHz, adding just the leading second cost 14 edits (6.69% CER). Adding just 
 cost 124 (7.47% CER), all in the two-station group. Both margins together cost 141 (7.60% CER).
 Resampling the recorder signal back to 8 kHz with SciPy gave 1,048 edits (7.47% CER).
 
-The [earlier Vail-only noise check](cw-skimmer.md#what-the-added-silence-changes) estimated a white
-noise level from the median spectral power of each clip. Rerunning it on Windows reproduced all 576 transcripts
-from the Linux run (1,083 edits, 7.72% CER). That is the `noise` field.
-The `pad` and `control` fields in this run use the generator’s known background level and receiver filter
-for the 8 kHz and 6 kHz tests respectively.
+## Test method
+
+### Recordings and audio preparation
+
+We used the [synthetic test half](../tools/versus_sets.py) (`syn-test.jsonl`, seed 2000). Each of eight
+signal-to-noise ratios (SNRs) has 72 recordings. At each SNR there are 16 short messages and seven
+recordings in each of eight other conditions. The generator draws the primary station’s speed from
+14–36 WPM and pitch from 550–800 Hz. It defines SNR during key-down in a 2,500 Hz bandwidth.
+The source audio lasts 164 minutes 20 seconds. The two added intervals total 48 minutes per full pass.
+
+The leading second gives the script time to check the band map for stale text. The trailing four
+seconds give Skimmer time to display its last characters. We chose these lengths for the experiment.
+The [playback script](../tools/rivals/cwskimmer_play.py) prepared each WAV as follows.
+
+1. Generate Gaussian noise at 8 kHz with standard deviation 0.1 of full scale, the background level in
+   [cwgen](../tools/cwgen.c). Seed NumPy PCG64 with the first 16 bytes of the source WAV’s SHA-256
+   interpreted little-endian. For `rx` clips, apply the generator’s fourth-order 350 Hz high-pass and
+   1,100 Hz low-pass filters. Discard 2,000 warm-up samples before taking the two noise intervals.
+2. Resample the original mono PCM16 recording and each interval separately to 6 kHz with SciPy’s
+   `resample_poly`. Use the resampled recording’s peak to set one gain for all three pieces. Nine clips
+   needed attenuation to prevent clipping. Write the result as mono PCM24 for the I/Q Recorder.
+3. Round those same PCM24 samples to PCM16 for [vail_decode](../tools/vail_decode.c). Vail processes
+   the full file, including both noise intervals, calls `API_Flush` and returns its chosen station’s text.
+
+We checked each source hash against the first run. Comparing the PCM bytes between the added intervals
+confirmed that all 576 recording bodies matched the first run exactly. We also matched the SHA-256 of
+each playback WAV to the one used to prepare Vail’s recorder input.
+
+### Playback and transcription
+
+We used the unmodified Windows trial of **CW Skimmer 2.1.0.410** and Vail revision `43ddf8a`.
+The [first report](cw-skimmer.md#repeat-playback-on-windows) lists the executable hashes and software versions.
+Both decoders inferred pitch, speed and text. Skimmer received numbered WAVs in shuffled order
+(seed 20261227) through its Windows I/Q Recorder at normal playback speed.
+
+The second run used three muted instances on separate desktops, each with its own settings file.
+The first used two. The [single-worker replay](cw-skimmer-static.md#longer-playback-and-a-single-worker)
+checked whether running several instances affected the sampled outputs.
+Each instance processed multiple clips. At the start of each clip we required a
+clear band map and a playing indicator near the start of the progress bar. At the end we required a
+stopped indicator, a full bar and elapsed time within 1.2 seconds of the WAV duration.
+
+The playback script captured the Raw Text band map (`Filter=3`) using `PrintWindow`. The
+[reader](../tools/rivals/cwskimmer_read.py) matched the pixels against a local rendering of MS Sans
+Serif at 96 logical DPI. Each complete label had to have one exact reading across its full width,
+including spaces. Skimmer ended with one label on 515 recordings, two on 49 and an empty display on 12.
+
+### Scoring
+
+We scored the **final display after playback stopped**. When Skimmer showed two stations, the scorer
+used the single complete label closest to the reference. This gives Skimmer help choosing a station.
+Vail made its own choice. Earlier snapshots and repeat plays count only in the checks below.
+
+The [repository scorer](../tools/versus.py) normalizes case and prosign notation and removes word
+spaces. It sums insertions, deletions and substitutions over the full references, divides by the total
+number of keyed symbols and multiplies by 100. An empty result costs one deletion per reference symbol.
+The score with spaces uses the same selected text and 17,174 reference characters.
+
+For each difference in CER we drew 4,000 paired bootstrap samples with replacement (seed 1). Each draw
+keeps a recording’s two results together and recalculates the difference from the summed counts.
+The middle 95% describes variation across these recordings. The synthetic traffic comes from the
+Vail project, and the Skimmer measurement covers the visible Raw Text display in this recorder setup.
 
 ## Checks on CW Skimmer
+
+### When did the text settle?
 
 The script saved 11,810 intermediate displays across the 576 recordings. It took a snapshot roughly once
 a second during playback and sampled the added tail at fixed times. Times below start at the end of
@@ -70,33 +153,43 @@ to the stopped indicator ranged from 0.962 s shorter to 0.176 s longer than the 
 Intermediate times are approximate. The final read waits for the stopped indicator and a full progress
 bar. All 576 WAVs contain the full four seconds of trailing noise.
 
+Between the end of the source WAV and the final read, eight recordings improved and ten got worse.
 Three displays changed between 2.3 s and the end, adding four errors. Of the 12 final blanks, three
 had shown text earlier, all under drift. As an optimistic check, letting the reference pick the best
 single label from **any** saved frame improved 60 files and gave 4,417 edits (31.50% CER). That check
 gives the scorer hindsight about both the station and the time to read it.
 
+### Longer playback and a single worker
+
 For a separate timing and repeatability check, we took the file with index zero from each of the nine conditions
 at +10, −10, −12 and −14 dB. This fixed 36-file subset has 918 symbols and overrepresents weak signals.
 It contributes once per file to the main score.
 
-- **Longer playback.** Each extended WAV contained the same samples through the end of the four-second
-  margin, then another eleven seconds of static. With the recorder still running at four seconds, the
-  displays scored 459 edits. At eight, twelve and fifteen seconds they scored 460, 460 and 461.
-  No file improved at any of these later checkpoints. Five label lists changed by fifteen seconds.
-  Of those five, two had more errors and three had the same number.
-- **Single worker.** Replaying all 36 files on one muted instance reproduced every final label
-  from the three-worker run, including the blank. The four-second snapshots from the extended
-  runs also matched all 36 final label lists.
-- **Capture integrity.** All 576 clips passed the blank reset, recorder state, elapsed time and full progress
-  checks. The reader required a unique pixel match for every visible label. It found no clipped edges in
-  the main run. Nine clips passed on a second attempt, one on a third, and `short_-4_14` passed after
-  restarting the queue for that file. The other 565 passed on the first attempt. Retries were triggered
-  by technical checks before scoring. Five of the 36 longer runs also needed a second attempt.
-  All 36 single-worker runs passed on their first attempt. A valid blank stayed in the score.
+We added eleven more seconds of static to each WAV and verified that every sample through the first
+four seconds of the tail matched the main run. At four seconds the recorder was still playing.
+All 36 label lists at that moment matched the final displays in the main run.
 
-Skimmer’s result describes its visible Raw Text display in the Windows I/Q Recorder. The one-second
-snapshots can miss shorter-lived text. A repeated subset checks reproducibility on those recordings.
-It cannot establish the latency or repeatability of every signal.
+| Time after source WAV | Edits on 36 recordings | Fewer errors than at 4 s | More errors than at 4 s |
+| --- | ---: | ---: | ---: |
+| 4 s | 459 | — | — |
+| 8 s | 460 | 0 | 1 |
+| 12 s | 460 | 0 | 1 |
+| 15 s | 461 | 0 | 2 |
+
+By 15 seconds, five label lists had changed. Two had more errors and three had the same count.
+Replaying the files with four seconds of trailing static on **one muted instance** reproduced all 36 final label lists
+from the three-worker run, including the blank.
+
+These results support the four-second readout for this subset. The snapshots can miss short-lived text
+between reads. The other 540 recordings had only the standard playback in the static run.
+
+### Capture integrity
+
+All 576 clips passed the start, stop, progress and timing checks. The reader found no clipped edges
+in the main run. Nine clips passed on a second attempt, one on a third, and `short_-4_14` passed after
+restarting the queue for that file. The other 565 passed on their first attempt. Five of the 36 longer
+runs needed a second attempt. All 36 single-worker runs passed on their first attempt. Only technical
+failures triggered retries, before scoring. A valid blank stayed in the score.
 
 ## Signal strength and conditions
 
@@ -132,30 +225,63 @@ The last column counts empty final Skimmer displays with static.
 
 ## Inputs and reproduction
 
-The [per-file data](cw-skimmer-static.jsonl) include the original references, all seven Vail outputs,
-Skimmer labels, timestamps, attempts, hashes and the two extra captures (`solo` and `extended`) where
-available. The [first comparison’s data](cw-skimmer-synthetic.jsonl) use the same IDs. Rescore from the repository root
-with standard Python.
+### Rescore the saved transcripts
+
+The [second run](cw-skimmer-static.jsonl) and [first run](cw-skimmer-synthetic.jsonl) use the same
+recording IDs and references. Run these commands from the repository root with standard Python.
 
 ```sh
 python tools/rivals/cwskimmer_score.py docs/cw-skimmer-static.jsonl
+python tools/rivals/cwskimmer_score.py docs/cw-skimmer-synthetic.jsonl
 ```
 
-The 28 December 2026 run (UTC+13) used the [same binaries and Windows setup](cw-skimmer.md#repeat-playback-on-windows)
-as the first comparison, including CW Skimmer 2.1.0.410 and Vail revision `43ddf8a`.
-The [playback code](../tools/rivals/cwskimmer_play.py)
-generated fresh Gaussian noise at the original synthetic generator’s background level (standard deviation
-0.1 of full scale at 8 kHz). It seeded NumPy PCG64 from the first 16 bytes of the original WAV’s SHA-256,
-interpreted little-endian. For `rx`, it applied the generator’s fourth-order 350 Hz high-pass and 1,100 Hz
-low-pass filters. The margins contain background only. Each recording retains its original impairments.
+| Field in the second run | What it contains |
+| --- | --- |
+| `sha256`, `playback` | SHA-256 of the source WAV and the 6 kHz recorder WAV |
+| `vail`, `control` | Vail on the original 8 kHz audio and on the 6 kHz recorder input |
+| `lead`, `tail`, `pad` | Vail at 8 kHz with only the leading static, only the trailing static, or both |
+| `roundtrip` | Vail after resampling the complete 6 kHz recorder signal back to 8 kHz |
+| `noise` | Vail at 8 kHz with white noise estimated from each clip’s median spectral power |
+| `skimmer`, `frames` | Final label list and earlier timestamped label lists |
+| `duration`, `seconds`, `attempt` | Source duration, observed playback time and attempt in the successful worker run |
+| `solo`, `extended` | Single-worker and longer playback captures on the 36-file subset |
 
-We resampled the margins and the recording separately and applied the original gain divisor.
-Comparing the PCM bytes confirmed that all 576 recording bodies exactly matched the silent-margin
-run. We also checked the common PCM prefix of all 36 extended recordings. The primary run used three
-muted instances on separate desktops. The silence run used two.
+The `noise` field reproduces the [earlier Vail-only check](cw-skimmer.md#what-the-added-silence-changes).
+The Windows rerun matched all 576 Linux transcripts (1,083 edits, 7.72% CER). The two fields to compare
+for the second recorder run are `control` and `skimmer`.
 
-After building the tools and generating `build/sets/syn-test.jsonl` as in the first comparison,
-run these commands in PowerShell. The 36-file checks use their own output directories.
+To reproduce the paired changes from silence to static, run this Python code from the repository root.
+It prints the numbers of files with fewer, equal and more errors, the change in total edits, then the
+CER difference and its 95% interval in percentage points.
+
+```python
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "tools")
+import versus
+from rivals.cwskimmer_score import keyed
+
+first = keyed(Path("docs/cw-skimmer-synthetic.jsonl"))
+second = keyed(Path("docs/cw-skimmer-static.jsonl"))
+items = list(second.values())
+for item in items:
+    prior = first[item["id"]]
+    assert prior["sha256"] == item["sha256"] and prior["text"] == item["text"]
+
+for field in ("control", "skimmer"):
+    before = versus.score(items, {k: row[field] for k, row in first.items()})
+    after = versus.score(items, {k: row[field] for k, row in second.items()})
+    delta = [b[0] - a[0] for a, b in zip(before, after)]
+    print(field, sum(d < 0 for d in delta), delta.count(0), sum(d > 0 for d in delta),
+          sum(delta), versus.against(items, before, after))
+```
+
+### Repeat playback on Windows
+
+Follow the [Windows setup and build instructions](cw-skimmer.md#repeat-playback-on-windows) through
+the command that generates `build/sets/syn-test.jsonl`. Run the following commands in PowerShell.
+The 36-file checks use their own output directories.
 
 ```powershell
 $manifest = "build/sets/syn-test.jsonl"
