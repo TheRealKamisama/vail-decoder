@@ -66,9 +66,10 @@ December 2026 in [Corrections](#corrections).
 | x6x00 | rongunn-hue, on work by Guru-RF and gdyuldin | [rongunn-hue/cw-decoder-lab](https://github.com/rongunn-hue/cw-decoder-lab) (4944284) | LGPL-2.1-or-later | the front end of the OpenX6X00 firmware with a beam search over words |
 | old vail | TheRealKamisama | this repository, `main` d922c2f | GPL-3.0-or-later | the decoder before this one |
 
-[CW Skimmer 2.1 on the synthetic test half](cw-skimmer.md) covers 576 files played through its I/Q Recorder on Windows.
-It includes a vail control using the same resampled and padded signal. A [second run with static](cw-skimmer-static.md)
-tested the effect of silence and checked Skimmer with extra time and a single worker. The tables here cover the original eleven-set comparison.
+We tested CW Skimmer 2.1 on the 576 synthetic recordings through its Windows I/Q Recorder.
+The [first run](cw-skimmer.md) added silence before and after each recording. The [second run](cw-skimmer-static.md)
+used generated static and checked whether more time or a single worker helped. Its final Raw Text scores appear
+in [the SNR table](#the-synthetic-set-by-snr). Both runs included vail on the corresponding recorder signal.
 
 Not run, and so not beaten:
 
