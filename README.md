@@ -31,12 +31,8 @@ on none.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/versus-snr-dark.svg">
-  <img src="docs/versus-snr.svg" width="860" alt="Errors per 100 characters as signals weaken. At −10, −12 and −14 dB, vail scores 5.2, 10.9 and 28.9 on the original recordings. The next best decoder, modern_cw, scores 22.3, 45.2 and 68.7. CW Skimmer 2.1 scores 49.5, 69.0 and 86.3 through its recorder.">
+  <img src="docs/versus-snr.svg" width="860" alt="Errors per 100 characters against SNR. At −10 dB vail makes 5, the next best decoder 22, the others 28 to 70. At −12 dB vail makes 11, the next best 45. At −14 dB vail makes 29, the next best 69. CW Skimmer 2.1* used a 6 kHz version of the test set with one second of static before each clip and four after.">
 </picture>
-
-The blue line shows vail on the original 8 kHz recordings. The dashed line shows CW Skimmer 2.1 on the same 576 recordings
-at 6 kHz, with one second of generated static before each clip and four after. On that recorder input, vail made **7.50**
-errors per 100 characters and CW Skimmer **32.73**. [Recorder results by signal strength](docs/cw-skimmer-static.md#signal-strength-and-conditions)
 
 Errors per 100 characters set by set. The lowest of each row is in bold, with vail picking by itself:
 
@@ -74,8 +70,8 @@ What is not won:
 - **Word spaces** are left out of the table. With them counted, cwformer is better on clips off the air (3.1 against 4.0).
 - **Closed programs.** MRP40, CwGet and Morse Expert remain untested.
 
-vail has the lowest average of the twenty programs tested on all eleven sets. The [CW Skimmer comparison](docs/cw-skimmer.md)
-covers only the weak and disturbed synthetic set.
+vail has the lowest average of the twenty programs tested on all eleven sets. The [CW Skimmer comparison](docs/cw-skimmer-static.md)
+covers only the 576 weak and disturbed synthetic recordings.
 
 Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md), and also
 [what this section said wrongly](docs/versus.md#corrections) before 27 December 2026.
