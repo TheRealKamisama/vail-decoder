@@ -522,13 +522,14 @@ python3 tools/versus_page.py SETS --eng build --cli cli/build --tables          
 `tools/versus_sets.py` explains the sets `rf` and `nomorse` too, which are cut from recordings that have to be fetched first. The rivals'
 sources and models are not in this repository; `RIVALS` is a directory of clones at the commits above, and the header of `build.sh` lists
 what else it has to hold. The containers take the libraries that their system has on the day they are built, so a few texts may differ.
-`tools/versus_page.py --more` adds the answers of a second run, as was done here.
+`tools/versus_page.py --more` adds the answers of a second run, as was done here. `tools/versus_page.py --again` redoes the page's text and
+its CW Skimmer section, and leaves the rest of its data as it is.
 
 ## Thanks
 
 This comparison stands on the work of others. Thank you to the authors of the nineteen decoders [above](#the-decoders) for publishing code
 that can be run and read, most of it with models, tests and results. Thank you also to **Alex Shovkoplyas (VE3NEA, Afreet Software)** for
-[CW Skimmer](https://www.dxatlas.com/CwSkimmer/), whose free trial made its [separate measurement](cw-skimmer.md) possible.
+[CW Skimmer](https://www.dxatlas.com/CwSkimmer/), whose free trial made its two runs ([first](cw-skimmer.md), [second](cw-skimmer-static.md)) possible.
 
 **Eight of the eleven test sets are theirs as well.** They are what makes this a fair test, because a decoder that is only measured on sets
 of its own maker proves little:

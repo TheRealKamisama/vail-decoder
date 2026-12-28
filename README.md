@@ -70,8 +70,19 @@ What is not won:
 - **Word spaces** are left out of the table. With them counted, cwformer is better on clips off the air (3.1 against 4.0).
 - **Closed programs.** MRP40, CwGet and Morse Expert remain untested.
 
-vail has the lowest average of the twenty programs tested on all eleven sets. The second CW Skimmer run covered the
-576 weak and disturbed synthetic recordings. [Findings](docs/cw-skimmer-static.md#findings) · [Test method](docs/cw-skimmer-static.md#test-method)
+vail has the lowest average of the twenty programs tested on all eleven sets.
+
+**CW Skimmer 2.1 is measured apart**, because it could not be given the same files. Its recorder needed the 576 weak and disturbed
+recordings at 6 kHz, with one second added before each and four after. It ran twice, and vail read the same changed audio each time:
+
+| Errors per 100 characters | CW Skimmer 2.1 | vail, same audio |
+| --- | ---: | ---: |
+| [First run](docs/cw-skimmer.md): the added seconds are digital silence | 32.7 | 14.7 |
+| [Second run](docs/cw-skimmer-static.md): they are static, like the background of the recording | 32.7 | **7.5** |
+
+The filling hardly moves CW Skimmer's total, but silence upsets vail's estimate of the noise. The second run is the fairer one, and the
+one in the chart. There vail's line is for the original files (6.6). This is one synthetic set of vail's own making, so it says nothing
+about CW Skimmer off the air.
 
 Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md), and also
 [what this section said wrongly](docs/versus.md#corrections) before 27 December 2026.
@@ -103,7 +114,7 @@ This comparison stands on the work of others. Thank you to everybody who publish
 - [cw-decoder-lab](https://github.com/rongunn-hue/cw-decoder-lab) by rongunn-hue, on OpenX6X00 by Guru-RF
 
 Thank you also to Alex Shovkoplyas (VE3NEA, Afreet Software) for [CW Skimmer](https://www.dxatlas.com/CwSkimmer/), whose free trial made
-its [separate measurement](docs/cw-skimmer.md) possible.
+its [separate measurement](docs/cw-skimmer-static.md) possible.
 
 **Eight of the eleven test sets are their work too**, and they are what makes this a fair test. The clips off the air, and the same made
 worse, are from MorseDecode, the radio test is CWformer's, and five sets come from the generators that pi-cw, MorseDecode, morseformer,
