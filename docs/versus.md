@@ -397,9 +397,6 @@ The [README chart](../README.md#against-other-decoders) shows vail, its older de
 from the [eleven-set comparison](versus.html) and CW Skimmer 2.1. vail has the fewest errors at each of these strengths
 and in each of the set's nine conditions.
 
-The dashed CW Skimmer line uses the [recorder run with generated static](cw-skimmer-static.md#signal-strength-and-conditions).
-Each point covers the same 72 recordings as the other lines, resampled to 6 kHz with one second of static before and four after.
-
 | SNR, dB | 10 | 0 | −4 | −6 | −8 | −10 | −12 | −14 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | **vail** | 0.6 | 0.7 | 1.4 | 2.0 | 3.8 | 5.2 | 10.9 | 28.9 |
@@ -413,7 +410,10 @@ Each point covers the same 72 recordings as the other lines, resampled to 6 kHz 
 | morse_rs | 1.4 | 2.6 | 6.9 | 12.3 | 30.7 | 56.7 | 109.7 | 100.0 |
 | morsedecode | 9.6 | 11.6 | 18.9 | 33.6 | 40.1 | 51.3 | 73.7 | 89.2 |
 | picw | 2.8 | 8.0 | 13.9 | 19.9 | 33.7 | 59.5 | 93.1 | 105.0 |
-| CW Skimmer 2.1 | 1.3 | 2.7 | 6.0 | 14.9 | 33.6 | 49.5 | 69.0 | 86.3 |
+| CW Skimmer 2.1* | 1.3 | 2.7 | 6.0 | 14.9 | 33.6 | 49.5 | 69.0 | 86.3 |
+
+\* CW Skimmer used a [recorder version of the test set](cw-skimmer-static.md#signal-strength-and-conditions).
+We resampled the same 576 recordings from 8 to 6 kHz and added one second of generated static before each clip and four after.
 
 ### Dev halves
 
