@@ -3,6 +3,7 @@
 """Everything versus.py has kept about the test halves, as one page and as tables (docs/versus.md).
 
   tools/versus_page.py SETS --eng BUILD --cli BUILD [--old BUILD] [--more RUN] [--tables]
+  tools/versus_page.py --again            # a new template or new runs of CW Skimmer: the rest of the data stays as it is in the page
 
 SETS is the directory of the manifests, with the transcripts that tools/versus.py keeps beside them; BUILD holds the
 vail_decode or vail-cli whose transcripts count as vail's. RUN is a second run of the same files: its answers count where SETS has
@@ -15,6 +16,9 @@ vail is scored in two ways. In the first, "vail picks", it gives one text and no
 that vail_decode chose, on the home sets one_text() below. In the second, "you pick", the text nearest the reference counts, as when
 somebody reads the list of a skimmer and picks the station: on the home sets the nearest of vail-cli's; on its own sets there is only
 the text of the first. In the data they are called vail_one and vail.
+
+CW Skimmer has a section of its own, because it read a changed copy of one set only: skimmer() scores its two runs from the
+transcripts in docs/ (docs/cw-skimmer.md, docs/cw-skimmer-static.md).
 
 The recordings shown on the page are not picked by hand: of each set eight at random (a fixed seed), and those where vail has the
 most errors more than the best of the others. The one at the top is the recording at -8 dB whose error rates are the nearest to
@@ -379,6 +383,21 @@ def tables(results, false):
         row(called(d), str(n), "%.1f" % (n / false["minutes"]), str(files))
 
 
+def skimmer():
+    """the two runs of CW Skimmer on the synthetic test half, each with vail on the very audio that CW Skimmer heard"""
+    out = []
+    for name, pad in (("synthetic", "silence"), ("static", "static")):
+        items = list(V.records(os.path.join(ROOT, "docs", f"cw-skimmer-{name}.jsonl")).values())
+        rows = {d: V.score(items, {i["id"]: i[d] for i in items}) for d in ("skimmer", "control", "vail")}
+        w, l = (sum(f(a[0], b[0]) for a, b in zip(rows["control"], rows["skimmer"])) for f in (int.__lt__, int.__gt__))
+        run = {"pad": pad, "n": len(items), "w": w, "l": l, "gap": V.against(items, rows["control"], rows["skimmer"]), "dec": {}}
+        for d, r in rows.items():
+            run["dec"][d] = {"cer": V.cer(r), "edits": sum(x[0] for x in r), "empty": sum(not i[d] for i in items),
+                             "snr": {str(v): V.cer([x for i, x in zip(items, r) if i["snr"] == v]) for v in dict.fromkeys(i["snr"] for i in items)}}
+        out.append(run)
+    return out
+
+
 def about():
     """the table "The decoders" of docs/versus.md: name, by whom, source, licence, what it says of itself"""
     text = open(os.path.join(ROOT, "docs", "versus.md"), encoding="utf-8").read().split("## The decoders", 1)[1].split("\nNot run", 1)[0]
@@ -394,8 +413,24 @@ def short(x):
     return [short(v) for v in x] if isinstance(x, (list, tuple)) else x
 
 
+def write(data):
+    data = json.dumps(short(data), ensure_ascii=True, separators=(",", ":")).replace("<", "\\u003c")
+    page = open(os.path.join(ROOT, "tools", "versus_page.html"), encoding="utf-8").read()
+    with open(os.path.join(ROOT, "docs", "versus.html"), "w", encoding="utf-8") as f:
+        f.write(page.replace("/*DATA*/null", data, 1))
+    print(f"docs/versus.html: {len(page) + len(data)} bytes, {len(json.loads(data)['examples'])} recordings", file=sys.stderr)
+
+
+def again():
+    page = open(os.path.join(ROOT, "docs", "versus.html"), encoding="utf-8").read()
+    data = json.loads(page.split('id="data">', 1)[1].split("</script>", 1)[0])
+    write({**data, "skimmer": skimmer()})
+
+
 def main():
     argv = sys.argv[1:]
+    if argv == ["--again"]:
+        return again()
 
     def opt(name):
         return argv[argv.index(name) + 1].rstrip("/") if name in argv else None
@@ -417,12 +452,7 @@ def main():
         for d in APART:
             s["dec"].pop(d, None)
     shown, top = examples(results, kept)
-    data = json.dumps(short({"sets": results, "false": false, "examples": shown, "top": top, "names": NAMES, "about": about(), "rivals": RIVALS}), ensure_ascii=True,
-                      separators=(",", ":")).replace("<", "\\u003c")
-    page = open(os.path.join(ROOT, "tools", "versus_page.html"), encoding="utf-8").read()
-    with open(os.path.join(ROOT, "docs", "versus.html"), "w", encoding="utf-8") as f:
-        f.write(page.replace("/*DATA*/null", data, 1))
-    print(f"docs/versus.html: {len(page) + len(data)} bytes, {len(shown)} recordings", file=sys.stderr)
+    write({"sets": results, "false": false, "examples": shown, "top": top, "names": NAMES, "about": about(), "rivals": RIVALS, "skimmer": skimmer()})
 
 
 if __name__ == "__main__":
