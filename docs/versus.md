@@ -1,7 +1,7 @@
 # Vail against other CW decoders
 
-Every decoder here got the same files: no pitch, no speed, no hint of the text, a fresh start for each file. All of them were scored by the
-same script. The aim was to beat every one that can be run, including on the test sets their own authors publish results for.
+Every decoder in the eleven-set comparison got the same files and a fresh start for each file, with no hint of pitch, speed or text.
+One script scored them all. The aim was to beat every one that can be run, including on the test sets their own authors publish results for.
 
 [The comparison as a page](https://therealkamisama.github.io/vail-decoder/versus.html) shows the same results with each decoder's copies
 marked against what was sent. It is [versus.html](versus.html) here. Most of the test sets are the work of the authors of these decoders:
@@ -393,8 +393,12 @@ missing; picw has 1.7 % and 4.1 %.
 
 ### The synthetic set by SNR
 
-vail, its older decoder, and the nine others that do best on this set. [The page](versus.html) has them all. vail has the fewest errors at
-each of these strengths, and in each of the set's nine conditions.
+The [README chart](../README.md#against-other-decoders) shows vail, its older decoder, the nine best rivals on this set
+from the [eleven-set comparison](versus.html) and CW Skimmer 2.1. vail has the fewest errors at each of these strengths
+and in each of the set's nine conditions.
+
+The dashed CW Skimmer line uses the [recorder run with generated static](cw-skimmer-static.md#signal-strength-and-conditions).
+Each point covers the same 72 recordings as the other lines, resampled to 6 kHz with one second of static before and four after.
 
 | SNR, dB | 10 | 0 | −4 | −6 | −8 | −10 | −12 | −14 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -409,6 +413,7 @@ each of these strengths, and in each of the set's nine conditions.
 | morse_rs | 1.4 | 2.6 | 6.9 | 12.3 | 30.7 | 56.7 | 109.7 | 100.0 |
 | morsedecode | 9.6 | 11.6 | 18.9 | 33.6 | 40.1 | 51.3 | 73.7 | 89.2 |
 | picw | 2.8 | 8.0 | 13.9 | 19.9 | 33.7 | 59.5 | 93.1 | 105.0 |
+| CW Skimmer 2.1 | 1.3 | 2.7 | 6.0 | 14.9 | 33.6 | 49.5 | 69.0 | 86.3 |
 
 ### Dev halves
 
