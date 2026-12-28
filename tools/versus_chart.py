@@ -11,10 +11,13 @@ import re
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOCS = os.path.join(ROOT, "docs")
 NAMES = {"vail": "vail", "old vail": "vail's older decoder"}
+SKIMMER = "CW Skimmer 2.1"
 W, H, LEFT, RIGHT, TOP, BOTTOM = 860, 440, 56, 668, 78, 384
 YMAX, LABEL_STEP, LABEL_X = 112, 16, 700
-MODES = {"": dict(bg="#ffffff", ink="#191919", ink2="#666666", grid="#e7e7e7", axis="#c2c2c2", other="#b0b0b0", vail="#257de0"),
-         "-dark": dict(bg="#191919", ink="#efefef", ink2="#9c9c9c", grid="#303030", axis="#474747", other="#6b6b6b", vail="#338ced")}
+MODES = {"": dict(bg="#ffffff", ink="#191919", ink2="#666666", grid="#e7e7e7", axis="#c2c2c2",
+                  other="#b0b0b0", vail="#257de0", skimmer="#b34c09"),
+         "-dark": dict(bg="#191919", ink="#efefef", ink2="#9c9c9c", grid="#303030", axis="#474747",
+                       other="#6b6b6b", vail="#338ced", skimmer="#ffac63")}
 
 
 def table():
@@ -58,18 +61,22 @@ def chart(snrs, cers, c):
         out.append(text(x(s), BOTTOM + 19, f"{s:g}".replace("-", "−"), 12, "ink2", ' text-anchor="middle"'))
     out.append(text((LEFT + RIGHT) / 2, BOTTOM + 40, "SNR in 2500 Hz, dB", 12, "ink2", ' text-anchor="middle"'))
     order = sorted(cers, key=lambda d: -cers[d][-1])
-    for d, ly in sorted(zip(order, spread([y(cers[d][-1]) for d in order])), key=lambda p: p[0] == "vail"):
-        mine, end = d == "vail", y(cers[d][-1])
-        color = c["vail" if mine else "other"]
+    labels = zip(order, spread([y(cers[d][-1]) for d in order]))
+    # Draw both highlighted lines above the others. Dashes distinguish the recorder input.
+    highlights = {"vail": ("vail", 3, "ink"), SKIMMER: ("skimmer", 2.5, "skimmer")}
+    for d, ly in sorted(labels, key=lambda p: p[0] in highlights):
+        line, width, label = highlights.get(d, ("other", 1.5, "ink2"))
+        color, end = c[line], y(cers[d][-1])
+        dash = ' stroke-dasharray="7 5"' if d == SKIMMER else ""
         path = "L".join(f"{x(s):.1f} {y(v):.1f}" for s, v in zip(snrs, cers[d]))
-        out.append(f'<path d="M{path}" fill="none" stroke="{color}" stroke-width="{3 if mine else 1.5}" stroke-linejoin="round" '
+        out.append(f'<path d="M{path}" fill="none" stroke="{color}" stroke-width="{width}"{dash} stroke-linejoin="round" '
                    'stroke-linecap="round"/>')
-        if mine:
+        if d == "vail":
             out += [f'<circle cx="{x(s):.1f}" cy="{y(v):.1f}" r="4.5" fill="{color}" stroke="{c["bg"]}" stroke-width="2"/>'
                     for s, v in zip(snrs, cers[d])]
         out.append(f'<path d="M{RIGHT + 6} {end:.1f}L{LABEL_X - 12} {ly:.1f}H{LABEL_X - 5}" fill="none" stroke="{color}"/>')
-        out.append(text(LABEL_X, ly + 4.5, NAMES.get(d, d), 15 if mine else 13, "ink" if mine else "ink2",
-                        ' font-weight="600"' if mine else ""))
+        out.append(text(LABEL_X, ly + 4.5, NAMES.get(d, d), 15 if d in highlights else 13, label,
+                        ' font-weight="600"' if d in highlights else ""))
     return "\n".join(out + ["</svg>"]) + "\n"
 
 
