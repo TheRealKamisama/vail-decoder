@@ -70,8 +70,8 @@ What is not won:
 - **Word spaces** are left out of the table. With them counted, cwformer is better on clips off the air (3.1 against 4.0).
 - **Closed programs.** MRP40, CwGet and Morse Expert remain untested.
 
-vail has the lowest average of the twenty programs tested on all eleven sets. The [CW Skimmer comparison](docs/cw-skimmer-static.md)
-covers only the 576 weak and disturbed synthetic recordings.
+vail has the lowest average of the twenty programs tested on all eleven sets. The second CW Skimmer run covered the
+576 weak and disturbed synthetic recordings. [Findings](docs/cw-skimmer-static.md#findings) · [Test method](docs/cw-skimmer-static.md#test-method)
 
 Versions, sets, scoring, confidence intervals and how to repeat it all are in [docs/versus.md](docs/versus.md), and also
 [what this section said wrongly](docs/versus.md#corrections) before 27 December 2026.
