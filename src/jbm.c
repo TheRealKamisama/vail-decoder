@@ -89,6 +89,10 @@
 #define JBM_UNLIKE      30.0f       /* ... and the band is not this much stronger or weaker there */
 #endif
 #ifndef JBM_CLICK_PART
+#define JBM_MUTE        0.01f       /* a frame with less than this part of the band's usual noise is a muted input's and tells nothing of it, ... */
+#define JBM_MUTE_LONG   1000        /* ... but after so many in a row it is what is usual now, ... */
+#define JBM_MUTE_OPENS  8           /* ... and what is as much louder for so many is an input that is no longer muted ... */
+#define JBM_MUTE_FROM   32          /* ... (the usual noise is known after so many frames) */
 #define JBM_CLICK_PART  0.35f       /* a peak is no carrier if there is this part of it ... */
 #endif
 #define JBM_CLICK_NEAR  3           /* ... in every bin from this many away on both sides, ... */
@@ -192,6 +196,8 @@ struct Jbm {
     float out[JBM_HISTORY];         /* the highest power outside of the bins in which signals are looked for */
     float fast[N_BINS], slow[N_BINS];
     float low[N_BINS];              /* what a quarter of each bin's powers are below */
+    int heard;                      /* the frames that low, fast and slow are made of: those in which the input was not muted */
+    int muted, opened;              /* how many in a row were much quieter than usual, or much louder */
     float peak, least;              /* the highest power in any bin of late, and the least noise that so there can be */
     int again[N_BINS];              /* the frame from which on a signal may be looked for here, ... */
     float gave[N_BINS];             /* ... and the power of the one that gave no text */
@@ -585,12 +591,36 @@ static void feed(Jbm *m, Channel *c, int most)
     c->ageCounter++;
 }
 
+/* whether the input is muted in this frame: digital silence, or the little that a receiver gives while its squelch is closed. If that
+ * went into the means of the noise, all that is heard before or after it would seem to stand far above the noise, as clicks do */
+static int is_muted(Jbm *m, const float *p)
+{
+    float x[N_BINS], usual, now;
+    if (filt_highest(p, N_BINS) <= VAIL_TUNE_POWER_FLOOR) {
+        if (m->b->frameCount <= VAIL_FE_DELAY) return 0;        /* the front end's window has yet to fill up */
+        if (m->heard <= VAIL_FE_DELAY) m->heard = 0;            /* nothing so far: the input begins after this */
+        return 1;
+    }
+    if (m->heard <= JBM_MUTE_FROM) return 0;
+    memcpy(x, p, sizeof x);
+    now = filt_select(x, N_BINS, N_BINS / 2);
+    memcpy(x, m->low, sizeof x);
+    usual = filt_select(x, N_BINS, N_BINS / 2) * (1.0f / JBM_LOW);
+    m->muted = now < JBM_MUTE * usual ? m->muted + 1 : 0;
+    m->opened = now * JBM_MUTE > usual ? m->opened + 1 : 0;
+    if (m->opened == JBM_MUTE_OPENS) {                          /* what was usual was the muted input: it begins only now */
+        m->heard = m->opened = 0;
+        memset(&m->band, 0, sizeof m->band);
+    }
+    return m->muted && m->muted < JBM_MUTE_LONG;
+}
+
 /* follows the lower quartile of each bin's power. It begins with a mean, once the front end's window has filled up */
 static void track_low(Jbm *m, const float *restrict p)
 {
     float *restrict q = m->low, step, up, down;
     const float least = 1e-3f * VAIL_TUNE_POWER_FLOOR;
-    int i, n = m->b->frameCount - VAIL_FE_DELAY;
+    int i, n = m->heard - VAIL_FE_DELAY;
     if (n <= 1) for (i = 0; i < N_BINS; i++) q[i] = JBM_LOW * p[i];
     else if (n <= 8) for (i = 0; i < N_BINS; i++) q[i] += (JBM_LOW * p[i] - q[i]) / (float)n;
     else {
@@ -762,7 +792,7 @@ static int is_click(const Jbm *m, const float *x, int i)
 {
     float noise = noise_at(m, i);
     int k;
-    if (m->b->frameCount < JBM_CLICK_FROM) return 0;
+    if (m->heard < JBM_CLICK_FROM) return 0;
     for (k = i - JBM_CLICK_BINS; k <= i + JBM_CLICK_BINS; k++) {
         float own = m->low[k] * (1.0f / JBM_LOW);
         if (abs(k - i) < JBM_CLICK_NEAR) continue;
@@ -777,10 +807,10 @@ static void find_signals(Jbm *m)
 {
     Bcm *b = m->b;
     uint8_t was[N_BINS];
-    float n = (float)b->frameCount, nf = n < 2.0f / JBM_FAST ? n : 2.0f / JBM_FAST, ns = n < 2.0f / JBM_SLOW ? n : 2.0f / JBM_SLOW;
+    float n = (float)m->heard, nf = n < 2.0f / JBM_FAST ? n : 2.0f / JBM_FAST, ns = n < 2.0f / JBM_SLOW ? n : 2.0f / JBM_SLOW;
     const float overF = over_noise(nf), overS = over_noise(ns);
     int i, k;
-    if (b->frameCount < JBM_FIRST_LOOK) return;
+    if (m->heard < JBM_FIRST_LOOK) return;
     memcpy(was, m->seen, sizeof was);
     memset(m->seen, 0, sizeof m->seen);
     for (i = JBM_LO; i <= JBM_HI; i++) {
@@ -933,6 +963,7 @@ static void begin_again(Jbm *m)
     if (b->currentChannel && b->currentChannel->pinnedFlag) bin = b->currentChannel->bin;
     for (i = b->nChannels - 1; i >= 0; i--) bcm_remove_channel(b, i);
     b->frameCount = 0;
+    m->heard = m->muted = m->opened = 0;
     memset(m->fast, 0, sizeof m->fast);
     memset(m->slow, 0, sizeof m->slow);
     m->peak = 0.0f;
@@ -1031,15 +1062,17 @@ void jbm_effort(Jbm *m, int hypotheses)
 void jbm_on_frame(Jbm *m, const float *bins, float outside)
 {
     Bcm *b = m->b;
-    int f, i;
+    int f, i, muted;
     float p[N_BINS], view[N_BINS], n, quiet, af, as;
     float *restrict fast = m->fast, *restrict slow = m->slow;
     if (m->ended) begin_again(m);
     f = ++b->frameCount & (JBM_HISTORY - 1);
-    n = 1.0f / (float)b->frameCount;
     memcpy(m->bins[f], bins, sizeof m->bins[f]);
     powers(m->bins[f], p);
-    m->crash[f] = jch_band(&m->band, p);
+    muted = is_muted(m, p);
+    m->heard += !muted;
+    n = 1.0f / (float)(m->heard ? m->heard : 1);
+    m->crash[f] = muted ? 1.0f : jch_band(&m->band, p);
     m->peak -= JBM_PEAK_STEP * m->peak;
     for (i = 0; i < JBM_LO - JBM_NEAR; i++) if (p[i] > outside) outside = p[i];
     for (i = JBM_HI + JBM_NEAR + 1; i < N_BINS; i++) if (p[i] > outside) outside = p[i];
@@ -1049,12 +1082,12 @@ void jbm_on_frame(Jbm *m, const float *bins, float outside)
     m->least = m->peak * JBM_RANGE > VAIL_TUNE_POWER_FLOOR ? m->peak * JBM_RANGE : VAIL_TUNE_POWER_FLOOR;
     m->floor[f] = m->least;
     quiet = 1.0f / m->crash[f];
-    track_low(m, p);
+    if (!muted) track_low(m, p);
     memcpy(view, p, sizeof view);
     clear_view(m, bins, view);
     af = n > JBM_FAST ? n : JBM_FAST;
     as = n > JBM_SLOW ? n : JBM_SLOW;
-    for (i = 0; i < N_BINS; i++) {
+    for (i = 0; i < N_BINS && !muted; i++) {
         fast[i] += af * (view[i] * quiet - fast[i]);
         slow[i] += as * (view[i] * quiet - slow[i]);
     }
