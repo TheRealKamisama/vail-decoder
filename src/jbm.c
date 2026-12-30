@@ -643,7 +643,7 @@ static double peak_at(const Jbm *m, int i)
         re += z[0] * y[0] + z[1] * y[1];
         im += z[1] * y[0] - z[0] * y[1];
     }
-    d = atan2(im, re) / (2.0 * M_PI) - (m->firstBin + i) * m->turn;
+    d = atan2(im, re) / FE_TWO_PI - (m->firstBin + i) * m->turn;
     d = (d - floor(d + 0.5)) / m->turn;
     return i + (d < -1.0 || d > 1.0 ? 0.0 : d);                /* it is not one signal */
 }
