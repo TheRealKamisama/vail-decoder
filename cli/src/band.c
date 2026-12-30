@@ -23,13 +23,17 @@
 #define IQ_DITHER   1e-5f                   /* rms of the noise added to each of I and Q: -100 dBFS */
 
 /* How many hypotheses all engines together may hold (vail_share_effort), at 0.15 us each and frame of 10.6 ms: at worst, on a
- * band full of noise and data, a seventh of a processor with audio and a quarter of one with I/Q. Four times as many read crowded
- * bands no better. */
+ * band full of noise and data, a fifth of a processor with audio and two thirds of one with 96 kHz of I/Q, which is 48,000. On twelve bands
+ * of 40 stations (tools/iqgen.py, 45 s) that finds 397 of 480; 32,000 find 384, and 83,000 no more. How it goes on below, on the bands of
+ * docs/iq-bench.md: 215 of 240 with 32,000, 213 with 8000, 202 with 4000, and 89 with 1000. */
 #ifndef AUDIO_EFFORT
-#define AUDIO_EFFORT 10000
+#define AUDIO_EFFORT 12500
 #endif
 #ifndef IQ_EFFORT
-#define IQ_EFFORT    16000
+#define IQ_EFFORT    16000                  /* with I/Q at least this, ... */
+#endif
+#ifndef IQ_EFFORT_EACH
+#define IQ_EFFORT_EACH 360                  /* ... and this for each engine, of which there are 134 in 96 kHz */
 #endif
 
 /* vail_channel_text reports a slice bin as 200 + bin * 7.8125 Hz. */
@@ -838,7 +842,8 @@ void band_feed_iq(band *b, const float *iq)
 
 void band_effort(band *b, double share)
 {
-    b->effort = (int)((b->iq ? IQ_EFFORT : AUDIO_EFFORT) * share);
+    const int iq = IQ_EFFORT_EACH * b->nEngines > IQ_EFFORT ? IQ_EFFORT_EACH * b->nEngines : IQ_EFFORT;
+    b->effort = (int)((b->iq ? iq : AUDIO_EFFORT) * share);
     if (b->effort < b->nEngines) b->effort = b->nEngines;
 }
 

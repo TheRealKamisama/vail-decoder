@@ -7,6 +7,7 @@
  *     -s     stream the host character list (API_CharAt) as it is produced
  *     -v     print state / pitch / SNR / WPM every API_POLL_FRAMES (15) frames to stderr
  *     -p HZ  lock the pitch at HZ from the start (API_PitchLock)
+ *     -x A:B look for no signals from A to B Hz (API_Exclude); can be given more than once
  *     -T F   write a per-frame trace of every channel pipeline to file F; only the older decoder has one, so with -P
  *     -E F   write every classified element of every channel to file F (id frame duration kind bin); with -P too
  *     -m     operating mode on: emulate a host that applies API_DeleteCount before appending,
@@ -53,6 +54,8 @@ int main(int argc, char **argv)
     enum { MAXCH = 256 };
     static struct { int id, hz; char *text; float conf, peak; } seen[MAXCH];
     int nseen = 0;
+    static uint8_t out[VAIL_N_BINS];
+    double from, to;
 
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-a")) all = 1;
@@ -63,11 +66,14 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "-c")) conf = 1;
         else if (!strcmp(argv[i], "-P")) powers = 1;
         else if (!strcmp(argv[i], "-p") && i + 1 < argc) lockHz = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "-x") && i + 1 < argc && sscanf(argv[++i], "%lf:%lf", &from, &to) == 2) {
+            for (n = 0; n < VAIL_N_BINS; n++) if (203.125 + 7.8125 * n >= from && 203.125 + 7.8125 * n <= to) out[n] = 1;
+        }
         else if (!strcmp(argv[i], "-T") && i + 1 < argc) { vail_trace = fopen(argv[++i], "w"); powers = 1; }
         else if (!strcmp(argv[i], "-E") && i + 1 < argc) { vail_elems = fopen(argv[++i], "w"); powers = 1; }
         else path = argv[i];
     }
-    if (!path) { fprintf(stderr, "usage: %s [-a] [-s] [-v] [-m] [-P] [-p HZ] file.wav\n", argv[0]); return 2; }
+    if (!path) { fprintf(stderr, "usage: %s [-a] [-s] [-v] [-m] [-P] [-p HZ] [-x HZ:HZ] file.wav\n", argv[0]); return 2; }
     s = wav_read(path, &n, &rate);
     if (!s) { fprintf(stderr, "cannot read %s\n", path); return 1; }
     if (rate != VAIL_SAMPLE_RATE) {
@@ -77,6 +83,7 @@ int main(int argc, char **argv)
     }
     fe = vail_fe_new();
     h = API_New();
+    API_Exclude(h, out);
     if (lockHz > 0) API_PitchLock(h, lockHz);
     if (mode) API_ModeSet(h, 1);
 

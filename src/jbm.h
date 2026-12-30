@@ -17,10 +17,14 @@ void jbm_set_grid(Jbm *m, double firstHz, double binHz);
 void jbm_on_frame(Jbm *m, const float *bins, float outside);
 void jbm_finish(Jbm *m, int tail);  /* the input ended before the last tail frames, which were silence */
 void jbm_effort(Jbm *m, int hypotheses);    /* 0: VAIL_EFFORT */
-void jbm_share_effort(Jbm **ms, int n, int hypotheses);
+void jbm_share_effort(Jbm **ms, int n, int hypotheses);     /* likewise */
+int jbm_held(const Jbm *m);         /* the hypotheses its channels held in the last frame, on which its time depends */
 Channel *jbm_new_channel(Jbm *m, int bin);
 void jbm_channel_free(Channel *c);
 
+int jbm_near_left_out(const Jbm *m, int bin, int most);     /* where the signal is that has been left out (bcm_leave_out) nearest to a
+                                     * bin, at most so many away; -1: there is none */
+double jbm_bin(const Channel *c);   /* where its carrier is */
 int jbm_is_decoding(const Channel *c);
 int jbm_sending(const Channel *c);
 int jbm_snr(const Channel *c);      /* key-down power over the noise in 2500 Hz, dB */

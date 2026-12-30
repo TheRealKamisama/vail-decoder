@@ -109,6 +109,16 @@ int  API_FeedBins(vail_api *h, const float *bins, float outside);
  * frequency of the first, of either sign, and the step, both in Hz. A signal at f Hz must turn by 0.010625 f from one frame to
  * the next. Call it before the first frame. */
 void API_BinGrid(vail_api *h, double firstHz, double binHz);
+/* Where no signals are to be looked for (an extension), such as in a part of the band with data modes, or on a carrier that is always
+ * there: VAIL_N_BINS flags, one for each bin of the frames given to API_FeedBins or API_Feed, not 0 to leave that bin out; NULL leaves
+ * out none, as at first. The flags are copied, replace those from before and stay until the next call, also after API_Flush. Call it
+ * at any time between two frames; nothing is reset. A channel that is there, or drifts there later, ends with what it has given out, but
+ * what API_PitchLock holds stays, and can be put there, too. When a bin is let in again its signal is found as a new one is, and read from up
+ * to 5 s back.
+ *   The frames are to be given as they are, with what is left out: from it the engine knows the noise, and the key clicks of a strong
+ * station from another signal. A signal belongs to the bin nearest to its carrier, so a host that wants to be rid of one leaves out a bin
+ * more on each side, and one with overlapping slices does so in each. */
+void API_Exclude(vail_api *h, const uint8_t *bins);
 /* How much work API_FeedBins may do (an extension): the most hypotheses its channels hold together in a frame, VAIL_EFFORT by
  * default and again for 0. A clear signal needs 20 to 50 of them and is given up to 150, one near the noise makes use of up to
  * 3000, and what is not Morse takes all it can get; when there are not enough for all, those that need many share them. An
@@ -119,8 +129,14 @@ void API_BinGrid(vail_api *h, double firstHz, double binHz);
 #endif
 void API_Effort(vail_api *h, int hypotheses);
 /* The same for n instances that together may do so much, as in a host that gives each a slice of its band: every channel of
- * them all gets what it needs or an equal share. Call it every few frames, while none of them is being fed; a NULL among them
- * is passed over. */
+ * them all gets what it needs or an equal share, and all together hold no more than that (for a frame or two, a few percent). Call
+ * it every few frames, while none of them is being fed; a NULL among them is passed over. A channel found since the last call
+ * begins with the next, from where its signal did, up to 5 s back. After 64 frames without a call each instance goes by
+ * hypotheses / n. This call and API_Effort replace each other.
+ *   A channel is of no use with less than 48. When there are too many channels for that, some wait, here and with API_Effort:
+ * what API_PitchLock holds is always decoded, then come those that are Morse, then those that have been begun, and then the ones
+ * that wait, the longest first; what does not turn out to be Morse within some seconds makes room for them. A channel that has
+ * been begun and waits for more than 5 s ends, and is found anew if its signal is still there. */
 void vail_share_effort(vail_api **h, int n, int hypotheses);
 /* The input has ended, as a file does (an extension): the engine decodes what it still holds back, and gives out the last
  * characters; read them as after API_FeedBins. silent: how many of the last frames were silence the host added; feed

@@ -189,6 +189,11 @@ an engine share a budget (`VAIL_EFFORT`, 6000 hypotheses; `API_Effort`, and `vai
 not Morse gets a quarter of a share. vail-cli makes the budget smaller while decoding falls behind a sound device or an SDR, so that
 it reads weak signals a little worse then, instead of losing input.
 
+A shared budget is a limit for all the engines together, however many they are: a new channel gets its part at the next
+`vail_share_effort`, and nothing is held back for it in each engine. A channel is of no use with fewer than 48 hypotheses. If there are more
+channels than the budget has room for, they take turns: pinned channels first, then stations, then what has been begun, then what waits,
+and last what has not turned out to be Morse in 5 s.
+
 Measured with `tools/bench.sh` on one core of a laptop-class processor (Zen 2), five minutes of audio each, as multiples of real time. FE is
 included, except in the first row:
 
@@ -214,6 +219,26 @@ I/Q bands, four cores, beside the version of it that had the old decoder:
 | 250 kHz with 70 stations, synthetic, 120 s | 5.7×, 0.35 GB | 7.1×, 0.75 GB |
 | ... 70 kHz of it, 15 stations | 9.8×, 0.17 GB | 11×, 0.26 GB |
 
+## Leaving out a part of the band
+
+`API_Exclude` takes a flag for each bin. Where it is set no channel begins, one that is there ends, and only what `API_PitchLock` holds is
+decoded. So a host saves the work for data modes and carriers, and a station beside them is still heard: the engine goes on seeing the
+whole slice, takes a signal that is left out off the band and out of its neighbours' samples as it does with one that has a channel, and does
+not take its key clicks for a station. A signal whose key is never up, as a carrier or data, has no clicks. While such a one has a channel,
+a station 10 dB or more below it and up to 160 Hz away gets none, as it could be the other's keying; once it is left out, that station is read.
+Character errors of a station of 25 WPM and 15 dB, six messages each, beside another signal that is stronger by so much:
+
+| Beside it | 40 Hz | 60 Hz | 90 Hz | 120 Hz | 150 Hz | 200 Hz |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| a carrier, +20 dB | 100 % | 100 % | 100 % | 100 % | 100 % | 0 % |
+| ... left out | **0 %** | **3 %** | **5 %** | **0 %** | **0 %** | 0 % |
+| a carrier, +35 dB | 100 % | 100 % | 100 % | 100 % | 100 % | 1 % |
+| ... left out | **0 %** | 95 % | **9 %** | **0 %** | **0 %** | 1 % |
+| a station, +20 dB | 2 % | 1 % | 0 % | 0 % | 0 % | 0 % |
+| ... left out | 2 % | 0 % | 0 % | 0 % | 0 % | 0 % |
+| a station, +35 dB | 100 % | 97 % | 0 % | 0 % | 0 % | 0 % |
+| ... left out | 100 % | 97 % | 0 % | 0 % | 0 % | 0 % |
+
 ## How soon the text comes
 
 From the end of a letter to the moment `vail_channel_text` has it right, median over 27 messages at each speed (15, 3 and −6 dB):
@@ -235,6 +260,7 @@ int  API_FeedBins(vail_api *h, const float *bins, float outside);  /* VAIL_N_BIN
 int  API_Flush(vail_api *h, int silent);                           /* the input has ended */
 void API_Effort(vail_api *h, int hypotheses);
 void vail_share_effort(vail_api **h, int n, int hypotheses);
+void API_Exclude(vail_api *h, const uint8_t *bins);                /* VAIL_N_BINS flags: where no signals are to be looked for */
 int  vail_channel_places(const vail_api *h, int idx, vail_place *out, int cap);
 ```
 
