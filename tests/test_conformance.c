@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "vail_internal.h"
+#include "jbm.h"
 #include "lng.h"
 
 static int failures = 0, checks = 0;
@@ -1139,6 +1140,187 @@ static void test_joint(void)
     }
 }
 
+/* what instances that share an effort hold together stays within it, however many they and their channels are, also after it has been
+ * lowered; what is pinned is decoded all the same, and when there is enough again, the others are too */
+static void test_shared_effort(void)
+{
+    enum { MANY = 40, TONES = 6 };
+    static const struct { int effort, frames, every; } part[] = { { 6000, 400, 8 }, { 1000, 300, 8 }, { 1000, 200, 1 }, { 60000, 200, 8 } };
+    static int16_t a[8000 * 60];
+    const char *want = "CQ CQ DE K1ABC K1ABC K";
+    vail_fe *fe[2] = { vail_fe_new(), vail_fe_new() };         /* steady carriers in noise, and a station with them */
+    Bcm *b = calloc(MANY, sizeof *b);
+    Jbm *m[MANY];
+    Channel *c;
+    char text[256];
+    long t = 0, n = keyed_audio(want, 30, 1100, a, 8000 * 60);
+    int i, k, f, p, channels = 0;
+    for (i = 0; i < MANY; i++) { bcm_init(&b[i]); m[i] = jbm_new(&b[i]); }
+    c = jbm_new_channel(m[0], 115);                            /* where it is, as API_PitchLock would */
+    c->pinnedFlag = 1;
+    bcm_set_current(&b[0], c);
+    for (p = 0; p < 4; p++) {
+        long most = 0;
+        for (f = 1; f <= part[p].frames; f++) {
+            int16_t x[2][FE_HOP_SAMPLES];
+            long held = 0;
+            for (k = 0; k < FE_HOP_SAMPLES; k++, t++) {
+                double v = 1200.0 * (t_urand() - 0.5);
+                for (i = 0; i < TONES; i++) v += 600.0 * sin(2.0 * M_PI * (330.0 + 110.0 * i) * (double)t / 8000.0 + i);
+                x[0][k] = (int16_t)lrint(v);
+                x[1][k] = (int16_t)lrint(v + (t < n ? 0.3 * a[t] : 0.0));
+            }
+            for (i = 0; i < 2; i++) vail_fe_process(fe[i], x[i]);
+            for (i = 0; i < MANY; i++) {
+                jbm_on_frame(m[i], vail_fe_bins(fe[!i]), vail_fe_outside(fe[!i]));
+                held += jbm_held(m[i]);
+            }
+            if (f > 8 && held > most) most = held;
+            if (f % part[p].every == 0) jbm_share_effort(m, MANY, part[p].effort);
+        }
+        CHECK(most <= part[p].effort * 11L / 10, "%d instances with %d hypotheses together hold %ld", MANY, part[p].effort, most);
+        for (i = channels = 0; i < MANY; i++) channels += b[i].nChannels;
+        if (p < 3) CHECK(JSD_LEAST * channels > part[p].effort, "only %d channels: too few to be short of effort", channels);
+        else CHECK(most >= JSD_LEAST * (long)channels, "with enough effort again, %d channels hold only %ld", channels, most);
+    }
+    /* a new channel waits for the next share, but one that is pinned meanwhile does not */
+    c = jbm_new_channel(m[1], 115);
+    k = c->nextFrame;
+    jbm_on_frame(m[1], vail_fe_bins(fe[1]), 0.0f);
+    CHECK(c->nextFrame == k + 1, "a new channel did not wait for its share: %d frames on", c->nextFrame - k);
+    c->pinnedFlag = 1;
+    jbm_on_frame(m[1], vail_fe_bins(fe[1]), 0.0f);
+    CHECK(c->nextFrame > k + 2, "a pinned channel still waits for its share");
+    msg_render(b[0].currentChannel->msgA, text, sizeof text);
+    CHECK(!strncmp(text, want, strlen(want)), "pinned among %d channels, with too little effort for all: '%s'", channels, text);
+    for (i = 0; i < MANY; i++) { bcm_free(&b[i]); jbm_free(m[i]); }
+    free(b);
+    for (i = 0; i < 2; i++) vail_fe_free(fe[i]);
+    {   /* a host that shares once and never again, before there is any signal; and the next input, whose frames count from 1 */
+        vail_api *h[3];
+        vail_fe *one = vail_fe_new();
+        int again;
+        n = keyed_audio("CQ CQ DE K1ABC K1ABC K", 24, 700, a, 8000 * 60);
+        for (i = 0; i < 3; i++) h[i] = API_New();
+        for (again = 0; again < 2; again++) {
+            for (t = 0; t < n / FE_HOP_SAMPLES; t++) {
+                vail_fe_process(one, a + t * FE_HOP_SAMPLES);
+                for (i = 0; i < 3; i++) API_FeedBins(h[i], vail_fe_bins(one), vail_fe_outside(one));
+                if (t == 0 && !again) vail_share_effort(h, 3, VAIL_EFFORT);
+            }
+            for (i = 0; i < 3; i++) {
+                API_Flush(h[i], VAIL_FE_DELAY);
+                vail_current_text(h[i], text, sizeof text);
+                CHECK(!strncmp(text, "CQ CQ DE K1ABC K1ABC K", 22), "after one share, input %d, instance %d: '%s'", again, i, text);
+            }
+        }
+        for (i = 0; i < 3; i++) API_Free(h[i]);
+        vail_fe_free(one);
+    }
+}
+
+/* a channel's text at a pitch, give or take 3 bins; NULL: there is no channel */
+static const char *text_at(const vail_api *h, double hz)
+{
+    static char text[2048];
+    int i, at;
+    for (i = 0; i < vail_channel_count_all(h); i++) {
+        vail_channel_text(h, i, text, sizeof text, &at, NULL);
+        if (fabs(at - hz) <= 3 * 7.8125 + 1) return text;
+    }
+    return NULL;
+}
+
+/* bins the host has left out: a strong station in the overlap of two slices, and a weak one 85 Hz beside it, both in both */
+static void test_exclude(void)
+{
+    enum { FIRST = 26, STRIDE = 92, STRONG = 1015, WEAK = 1100 };
+    static int16_t a[8000 * 60], c[8000 * 60];
+    const long na = keyed_audio("TEST DE G4XYZ G4XYZ TEST", 22, STRONG, a, 8000 * 60), nc = keyed_audio("CQ CQ DE K1ABC K1ABC K", 26, WEAK, c, 8000 * 60);
+    vail_iq *q = vail_iq_new(8000.0);
+    vail_api *h[2];
+    uint8_t out[2][VAIL_N_BINS] = { { 0 } };
+    double low[2];
+    const char *t;
+    long f, n = 0;
+    int i, k, found = 0, read[2] = { 0, 0 };                   /* in one of the weak one's pauses its channel can end, and a new one begin */
+    for (i = 0; i < 2; i++) {
+        const double first = (FIRST + i * STRIDE) * 7.8125;
+        h[i] = API_New();
+        API_BinGrid(h[i], first, 7.8125);
+        low[i] = first - 200.0;                                /* the host's pitches count from 200 Hz at a slice's first bin */
+        for (k = 0; k < VAIL_N_BINS; k++) out[i][k] = fabs(first + 7.8125 * k - STRONG) <= 20.0;
+        API_Exclude(h[i], out[i]);
+    }
+    for (f = 1; f <= 9400; f++) {
+        float iq[2 * 85];
+        const float *z;
+        for (k = 0; k < 85; k++, n++) {
+            iq[2 * k] = (float)((a[n % na] + 0.03 * c[n % nc] + 20.0 * (t_urand() - 0.5)) / 32768.0);
+            iq[2 * k + 1] = 0.0f;
+        }
+        vail_iq_process(q, iq);
+        z = vail_iq_complex(q);
+        for (i = 0; i < 2; i++) API_FeedBins(h[i], z + 2 * (vail_iq_bins(q) / 2 + FIRST + i * STRIDE), 0.0f);
+        for (i = 0; i < 2 && f < 2000; i++) found += text_at(h[i], STRONG - low[i]) != NULL;
+        for (i = 0; i < 2 && f % 16 == 0; i++) read[i] += (t = text_at(h[i], WEAK - low[i])) && strstr(t, "K1ABC");
+        if (f == 1999) {
+            CHECK(!found, "a station that has been left out had a channel in %d frames", found);
+            CHECK(read[0] && read[1], "beside one that has been left out: read by %d and %d", read[0], read[1]);
+            API_PitchLock(h[0], (int)(STRONG - low[0]) - 25);  /* not quite there: it is to hold what has been left out, not the other */
+        }
+        if (f == 4000) {
+            char text[2048];
+            API_Exclude(h[0], out[0]);
+            vail_current_text(h[0], text, sizeof text);
+            CHECK(strstr(text, "G4XYZ") && abs(API_Pitch(h[0]) - (int)(STRONG - low[0])) <= 12, "pinned in what has been left out: '%s' at %d Hz",
+                  text, API_Pitch(h[0]));
+            CHECK(!text_at(h[1], STRONG - low[1]), "pinned in one slice, there is a channel in the other");
+            API_PitchLock(h[0], 0);                            /* no longer */
+        }
+        if (f == 4040) {
+            CHECK(!text_at(h[0], STRONG - low[0]), "no longer pinned, it stays");
+            for (i = 0; i < 2; i++) API_Exclude(h[i], NULL);
+        }
+        if (f == 6000 || f == 8000)
+            for (i = 0; i < 2; i++) {
+                t = text_at(h[i], STRONG - low[i]);
+                CHECK(t && strstr(t, "G4XYZ"), "let in again, slice %d, frame %ld: '%s'", i, f, t ? t : "no channel");
+                if (f == 8000) API_Exclude(h[i], out[i]);
+            }
+        if (f == 8001)
+            for (i = read[0] = read[1] = 0; i < 2; i++)
+                CHECK(!text_at(h[i], STRONG - low[i]), "left out while it has a channel, slice %d: the channel stays", i);
+    }
+    for (i = 0; i < 2; i++) {
+        CHECK(read[i] && !text_at(h[i], STRONG - low[i]), "at the end, slice %d: the weak one read in %d looks", i, read[i]);
+        API_Free(h[i]);
+    }
+    vail_iq_free(q);
+    for (i = 0; i < 2; i++) {                                  /* a weak station 90 Hz beside a carrier; powers, for the older decoder */
+        vail_fe *fe = vail_fe_new();
+        vail_api *o = API_New();
+        const long nd = keyed_audio("CQ CQ CQ DE K1ABC K1ABC K1ABC K", 24, 800, a, 8000 * 60);
+        int carrier = 0;
+        for (k = 0; k < VAIL_N_BINS; k++) out[0][k] = fabs(203.125 + 7.8125 * k - 890.0) <= 20.0;
+        API_Exclude(o, out[0]);
+        for (f = 0; f < nd / 85; f++) {
+            int16_t x[85];
+            for (k = 0; k < 85; k++)
+                x[k] = (int16_t)lrint((i ? 0.5 : 0.05) * a[f * 85 + k] + 3000.0 * sin(2.0 * M_PI * 890.0 * (double)(f * 85 + k) / 8000.0)
+                                      + 60.0 * (t_urand() - 0.5));
+            vail_fe_process(fe, x);
+            if (i) { float s[VAIL_N_BINS]; const float *b = vail_fe_bins(fe); for (k = 0; k < VAIL_N_BINS; k++) s[k] = b[2 * k] * b[2 * k] + b[2 * k + 1] * b[2 * k + 1]; API_Feed(o, s); }
+            else API_FeedBins(o, vail_fe_bins(fe), vail_fe_outside(fe));
+            carrier += text_at(o, 890) != NULL;
+        }
+        t = text_at(o, 800);
+        CHECK(!carrier && t && strstr(t, "K1ABC"), "beside a carrier that has been left out%s: '%s', %d", i ? ", powers" : "", t ? t : "no channel", carrier);
+        API_Free(o);
+        vail_fe_free(fe);
+    }
+}
+
 int main(void)
 {
     test_fe();
@@ -1158,6 +1340,8 @@ int main(void)
     test_chars();
     test_lng();
     test_joint();
+    test_shared_effort();
+    test_exclude();
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

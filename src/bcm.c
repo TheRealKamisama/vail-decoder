@@ -90,6 +90,32 @@ Channel *bcm_new_channel(Bcm *b, int bin)                  /* 03 §4.6 new-chann
 
 static void kill(Channel *ch) { ch->state = CH_STATE_DEAD; ch->ageCounter = 0; }
 
+/* whether a channel is where the host wants none. A carrier halfway to a bin that is not left out may be on either side of the middle
+ * from one moment to the next, so it has to be a little farther in */
+static int is_left_out(const Bcm *b, const Channel *ch)
+{
+    double at = ch->joint ? jbm_bin(ch) : ch->bin;
+    int i;
+    if (at < 0.0) at = 0.0; else if (at > N_BINS - 1) at = N_BINS - 1;
+    for (i = (int)at - 1; i <= (int)at + 1; i++)
+        if (i >= 0 && i < N_BINS && !b->leftOut[i] && i - at < 0.75 && at - i < 0.75) return 0;
+    return 1;
+}
+
+void bcm_end_left_out(Bcm *b)
+{
+    int i;
+    for (i = 0; i < b->nChannels && b->nLeftOut; i++)
+        if (!b->channels[i]->pinnedFlag && is_left_out(b, b->channels[i])) kill(b->channels[i]);
+}
+
+void bcm_leave_out(Bcm *b, const uint8_t *bins)
+{
+    int i;
+    for (i = b->nLeftOut = 0; i < N_BINS; i++) b->nLeftOut += b->leftOut[i] = bins && bins[i];
+    bcm_end_left_out(b);
+}
+
 static void merge_by_bin_distance(Bcm *b)                  /* 03 §4.7, effective rule of A4 */
 {
     int i;
@@ -160,7 +186,7 @@ static void update_channels(Bcm *b)                        /* 03 §4.6 */
     for (i = BCM_PEAK_SCAN_LO; i <= hiIdx; i++) {
         if (b->peakFlags[i]) {
             mask(b, i);
-            bcm_new_channel(b, i);
+            if (!b->leftOut[i]) bcm_new_channel(b, i);
         }
     }
 }
@@ -283,6 +309,7 @@ void bcm_on_frame(Bcm *b, const float *spectrum)           /* 03 §2.3 */
     b->frameCount++;
     periodic = (b->frameCount % BCM_MERGE_PERIOD) == 0;
     if (periodic) merge_by_bin_distance(b);
+    if (periodic) bcm_end_left_out(b);
     b->inputSpectrum = spectrum;
     memcpy(b->historyRing[b->frameCount % BCM_HISTORY_FRAMES], spectrum, N_BINS * sizeof(float));
     b->bandPeak *= BCM_PEAK_DECAY;

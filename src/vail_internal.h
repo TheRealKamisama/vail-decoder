@@ -743,6 +743,8 @@ typedef struct {
     float bandPeak;          /* peak-held strongest bin power (BCM_PEAK_DECAY: 20 dB in about 25 s) */
     Channel *currentChannel;
     int lastChannelId;       /* channel ids are counted per instance */
+    uint8_t leftOut[N_BINS]; /* where the host wants no channels but those it pins (API_Exclude), ... */
+    int nLeftOut;            /* ... and in how many bins */
 } Bcm;
 
 void bcm_init(Bcm *b);
@@ -754,6 +756,8 @@ int bcm_is_decoding(const Channel *ch);
 void bcm_add_channel(Bcm *b, Channel *ch);           /* puts it in the table and gives it its id */
 void bcm_remove_channel(Bcm *b, int i);
 void bcm_channel_free(Channel *ch);
+void bcm_leave_out(Bcm *b, const uint8_t *bins);     /* not 0: no channel is to be there but a pinned one; NULL: nowhere */
+void bcm_end_left_out(Bcm *b);                       /* ends the channels that are there */
 void bcm_add_edit(Channel *ch);                      /* adds what MSG just changed to the frame's edit */
 
 #endif

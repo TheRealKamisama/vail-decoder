@@ -98,8 +98,11 @@ void jch_near(Jch *c, int n, const double *bin, const float *power, const uint8_
 void jch_beyond(Jch *c, int n, const double *bin);
 /* the mean power that a signal whose own is power leaves in a bin that far away */
 float jch_skirt(float power, double away);
-/* the powers in the bins without this signal and its keying; that of its own bins stays as it is */
-void jch_beside(const Jch *c, const float *bins, float *power);
+/* the powers in the bins without the signal at a place, in bins, and its keying; that of its own bins stays as it is. noise: that in a
+ * bin there, as jch_noise has it for a channel's own signal */
+void jch_beside(double at, float noise, const float *bins, float *power);
+float jch_noise(const Jch *c);
+float jch_noise_beside(const float *power, int bin);    /* the same for a signal without a channel, by the powers of the frame */
 /* there was no signal in the frames that came from .. to frames before the last one, which have not been decoded yet (from <
  * JCH_LOOK): what was heard is not to be taken for one */
 void jch_silence(Jch *c, int from, int to);

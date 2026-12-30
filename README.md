@@ -224,7 +224,9 @@ vail_fe_free(fe);
 `API_Feed(h, spectrum)`, with the powers that `vail_fe_process` returns, runs the older decoder instead. It reads weak signals
 worse, and takes longer where several stations are sending. What speaks for it is the memory while nothing is sent, 0.1 MB instead of
 0.56 MB, and that a signal at the noise's edge costs it no more than a clear one, about half of what the joint decoder needs there.
-`API_Effort` sets how much work the joint decoder may do, for slower processors.
+`API_Effort` sets how much work the joint decoder may do, for slower processors, and `vail_share_effort` does so for all the engines of a
+wide band together. `API_Exclude` leaves out parts of the band, such as those with data modes: no signals are looked for there, and
+stations beside them are still read.
 
 There are also queries for state, pitch, SNR, WPM and channel count (`API_State`, `API_Pitch`,
 `API_Snr`, `API_Wpm`, `API_ChannelCount`). `API_PitchLock(h, hz)` locks the pitch. Full text is

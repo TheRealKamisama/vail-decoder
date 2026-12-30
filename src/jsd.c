@@ -18,7 +18,6 @@
 #define JSD_FAR          40.0f      /* a few are kept up to this far below: so clear is no signal that what the model does not know, such as
                                      * the echo of a room, could not cost the right one more than the beam for a while (jsd_effort) */
 #endif
-#define JSD_LEAST        48         /* that limit is no lower than this (jsd_effort) */
 #ifndef JSD_RUN_ON
 #define JSD_RUN_ON       0.25f      /* part of the words that are followed by a letter gap: 5NN4 */
 #endif

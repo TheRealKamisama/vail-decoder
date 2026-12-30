@@ -940,13 +940,21 @@ static float step_of(const float *bins, double at, JchCpx s, float noise)
     return low > 0.0f ? low * (float)(JCH_EDGE_AT * JCH_EDGE_AT) / edgeBin : 0.0f;
 }
 
+float jch_noise(const Jch *c) { return c->noiseNow / noiseGain; }
+
+float jch_noise_beside(const float *power, int bin)
+{
+    const float l = side(power, NULL, 0.0f, bin - JCH_NOISE_OUT, bin - JCH_NOISE_IN);
+    const float r = side(power, NULL, 0.0f, bin + JCH_NOISE_IN, bin + JCH_NOISE_OUT);
+    return (l < 0.0f ? r : r < 0.0f ? l : 0.5f * (l + r)) / noiseGain;
+}
+
 /* as take_off, for all bins at once. The image of bin k is at 2 at - k: for all of them as far from the bins around it, so that the same
  * weights make them all */
-void jch_beside(const Jch *c, const float *bins, float *out)
+void jch_beside(double at, float noise, const float *bins, float *out)
 {
-    const double at = jch_bin(c);
     const JchCpx s = bin_at(bins, at);
-    const float noise = c->noiseNow / noiseGain, ps = s.re * s.re + s.im * s.im;
+    const float ps = s.re * s.re + s.im * s.im;
     float step, w[TAPS], ur, ui, backR[N_BINS + TAPS - 1], backI[N_BINS + TAPS - 1], re[N_BINS] = { 0.0f }, im[N_BINS] = { 0.0f };
     float steady[N_BINS] = { 0.0f }, power[N_BINS];
     int first, i, j, k, lo, hi;

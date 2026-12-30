@@ -20,7 +20,9 @@
 #ifndef JBM_UNLIKELY_PART
 #define JBM_UNLIKELY_PART 0.25f     /* ... gets this part of the effort another gets, if there is not enough for all */
 #endif
-#define JBM_EFFORT_NEW  500.0f      /* effort kept for channels an instance creates before it is next given its share */
+#ifndef JBM_SHARE_LASTS
+#define JBM_SHARE_LASTS 64          /* frames for which an instance goes by its share of a common effort (jbm_share_effort) */
+#endif
 #ifndef JBM_CLEAR_NEW
 #define JBM_CLEAR_NEW   1000        /* a clear signal gets more hypotheses than it needs (jsd_effort) for so many frames, ... */
 #endif
@@ -117,6 +119,9 @@
 #define JBM_RANGE       1e-7f       /* what is this much weaker than the strongest signal in the band is noise, or its keying */
 #endif
 #define JBM_PEAK_STEP   0.005f      /* how fast that is forgotten */
+#define JBM_LEFT_BACK   100         /* the frames by which the place of a signal that has been left out is known */
+#define JBM_LEFT_NOISE  0.06f       /* and the noise beside it, over about 16 */
+#define JBM_LEFT_GAP    100         /* a signal that has been left out is the same one after no more than so many frames without it */
 #define JBM_IDLE_NEW    400         /* frames a channel may go without any text */
 #define JBM_IDLE_TEXT   1000        /* and, once it has had some, without more */
 #define JBM_IDLE_HEARD  4           /* times as long while it hears something */
@@ -161,6 +166,7 @@
 #define JBM_DOUBT       2.0f        /* below this confidence vail_char.lowSnr is set */
 #endif
 
+enum { AWAITS_SHARE = 1, NO_EFFORT = 2 };                      /* JbmChannel.rests: jbm_new_channel, take_turns */
 #define JBM_WAS         256         /* a power of two, and more than a character takes until it is given out */
 struct JbmChannel {
     Jch ch;
@@ -177,7 +183,10 @@ struct JbmChannel {
     float clear, nClear;            /* mean confidence of its last letters, and over how many */
     float likely, nLikely;          /* how much likelier they are in a text than by chance, likewise */
     float part, wants;              /* its part in sharing the effort, and the share it would like (fair_share); ... */
-    int steps, content;             /* ... the frames it takes now; whether it gets what it wants */
+    int steps, content;             /* ... the frames it takes now; whether it gets what it wants, ... */
+    float least;                    /* ... the least it takes in all of these, if it is decoded, ... */
+    int atLeast;                    /* ... and whether it gets no more than that */
+    int rests, foundAt;             /* whether it is not decoded for now, and why; when it was found */
     float mine, mine2, nShift;      /* means of its power and of the power's square over the last frames, and how many those are, */
     float other[N_BINS], other2[N_BINS], both[N_BINS];     /* ... those of every bin, and of the products of the two */
     float shift;                    /* the most that the power in another bin goes against its own: a correlation, 0 to 1 */
@@ -197,11 +206,17 @@ struct Jbm {
     float gave[N_BINS];             /* ... and the power of the one that gave no text */
     int read[N_BINS];               /* the frame up to which what was sent here has been given out, ... */
     int reader[N_BINS];             /* ... and the channel that did */
-    uint8_t seen[N_BINS];           /* where there was a peak at the last look */
+    uint8_t seen[N_BINS];           /* where there was a peak at the last look, ... */
+    int nLeft, left[N_BINS];        /* ... and those of them where the host wants no channel (Bcm.leftOut), ... */
+    double leftBin[N_BINS];         /* ... where between the bins these signals are, ... */
+    int leftFrom[N_BINS], leftAt[N_BINS];   /* ... the frames in which there was one there first, and last, ... */
+    float leftNoise[N_BINS];        /* ... and the noise beside it, with its keying, over the last frames */
     JchBand band;
     int ended;                      /* jbm_finish has been called: the next frame begins another input */
     int effort;                     /* hypotheses all its channels may hold, each frame a channel takes counted */
-    int few, given;                 /* and a channel may always hold so many of them; whether both come from jbm_share_effort */
+    int few, given;                 /* and a channel may always hold so many of them; whether both come from jbm_share_effort, ... */
+    int givenAt, even;              /* ... in which frame, and what it would have been if all instances got as much */
+    int held;                       /* hypotheses its channels held in the last frame, each frame a channel took counted */
 };
 
 /* the power of a frame's bin */
@@ -287,7 +302,8 @@ Channel *jbm_new_channel(Jbm *m, int bin)
     j->from = c->nextFrame;
     j->startBin = bin;
     c->replayCounter = b->frameCount - c->nextFrame + 1;
-    j->born = j->lastText = b->frameCount;
+    j->born = j->lastText = j->foundAt = b->frameCount;
+    j->rests = m->given ? AWAITS_SHARE : 0;                    /* until the instances' next share, which counts it in */
     j->clear = JBM_SURE_FIRST; j->nClear = 1.0f;
     j->nLikely = JBM_SURE_NEW;
     bcm_add_channel(b, c);
@@ -306,6 +322,7 @@ int jbm_is_decoding(const Channel *c)
 {
     return c->state == CH_STATE_DECODING && (jbm_sending(c) || c->ageCounter < BCM_ISDECODING_MAX_AGE);
 }
+double jbm_bin(const Channel *c) { return jch_bin(&c->joint->ch); }
 float jbm_wpm(const Channel *c) { return jsd_wpm(c->joint->ch.jsd); }
 
 /* the timing of data or of a voice can look like Morse for a while, or the letters be clear, but hardly ever both */
@@ -570,6 +587,7 @@ static void feed(Jbm *m, Channel *c, int most)
         int f = c->nextFrame & (JBM_HISTORY - 1);
         powers(m->bins[f], power);
         jch_frame(&j->ch, m->bins[f], power, m->crash[f], m->floor[f]);
+        m->held += jsd_active(j->ch.jsd);
         if (c->nextFrame % JBM_HUSH_EVERY == 0 && only_clicks(m, &j->ch, c->nextFrame))
             jch_silence(&j->ch, JCH_LOOK - 1, JCH_LOOK - JBM_HUSH_EVERY);
         j->was[(jsd_now(j->ch.jsd) - 1) & (JBM_WAS - 1)] = (float)jch_bin(&j->ch);
@@ -602,24 +620,61 @@ static void track_low(Jbm *m, const float *restrict p)
     for (i = 0; i < N_BINS; i++) q[i] = q[i] < least ? least : q[i];
 }
 
-static float power_of(const Jbm *m, const Channel *c) { return m->slow[c->bin] > m->fast[c->bin] ? m->slow[c->bin] : m->fast[c->bin]; }
+static float power_at(const Jbm *m, int bin) { return m->slow[bin] > m->fast[bin] ? m->slow[bin] : m->fast[bin]; }
+static float power_of(const Jbm *m, const Channel *c) { return power_at(m, c->bin); }
 
-/* tells a channel's front end which signals there are beside it: those that disturb it most */
+/* whether the peak at bin i, which has been left out, has a channel all the same: the host's */
+static int has_channel(const Jbm *m, int i)
+{
+    int k;
+    for (k = 0; k < m->b->nChannels; k++)
+        if (abs(m->b->channels[k]->bin - i) <= JBM_NEAR && m->b->channels[k]->state != CH_STATE_DEAD) return 1;
+    return 0;
+}
+
+/* where between the bins the signal is whose peak is at bin i: by how far it turns from frame to frame, over the last ones */
+static double peak_at(const Jbm *m, int i)
+{
+    const int now = m->b->frameCount, n = now - 1 < JBM_LEFT_BACK ? now - 1 : JBM_LEFT_BACK;
+    double re = 0.0, im = 0.0, d;
+    int t;
+    for (t = 0; t < n; t++) {
+        const float *z = &m->bins[(now - t) & (JBM_HISTORY - 1)][2 * i], *y = &m->bins[(now - t - 1) & (JBM_HISTORY - 1)][2 * i];
+        re += z[0] * y[0] + z[1] * y[1];
+        im += z[1] * y[0] - z[0] * y[1];
+    }
+    d = atan2(im, re) / FE_TWO_PI - (m->firstBin + i) * m->turn;
+    d = (d - floor(d + 0.5)) / m->turn;
+    return i + (d < -1.0 || d > 1.0 ? 0.0 : d);                /* it is not one signal */
+}
+
+int jbm_near_left_out(const Jbm *m, int bin, int most)
+{
+    int i, best = -1;
+    for (i = 0; i < m->nLeft; i++)
+        if (abs(m->left[i] - bin) <= most && (best < 0 || abs(m->left[i] - bin) < abs(best - bin))) best = m->left[i];
+    return best;
+}
+
+/* tells a channel's front end which signals there are beside it, also those that have been left out: those that disturb it most */
 static void set_near(Jbm *m, Channel *c)
 {
     Bcm *b = m->b;
     double at = jch_bin(&c->joint->ch), bin[JCH_NEAR], beyond[JCH_NEAR];
     float power[JCH_NEAR], much[JCH_NEAR], here = noise_at(m, c->bin), there, own = power_of(m, c);
-    const Channel *who[JCH_NEAR];
+    const Channel *who[JCH_NEAR];                              /* NULL: one that has been left out */
+    double where[JCH_NEAR];
+    int near[JCH_NEAR];                                        /* the bin that is in */
     uint8_t image[JCH_NEAR];
     int i, k, q, n = 0, nBeyond = 0, nClose = 0;
-    for (i = 0; i < b->nChannels; i++) {
-        const Channel *o = b->channels[i];
-        double d = fabs(jch_bin(&o->joint->ch) - at);
-        float all = power_of(m, o), p = all / noise_at(m, o->bin), x;
-        if (o == c || o->state == CH_STATE_DEAD || d > JCH_FAR || d < JBM_NEAR) continue;
+    for (i = 0; i < b->nChannels + m->nLeft; i++) {
+        const Channel *o = i < b->nChannels ? b->channels[i] : NULL;
+        const int in = o ? o->bin : m->left[i - b->nChannels];
+        const double place = o ? jch_bin(&o->joint->ch) : m->leftBin[i - b->nChannels], d = fabs(place - at);
+        float all = power_at(m, in), p = all / noise_at(m, in), x;
+        if (o == c || (o ? o->state == CH_STATE_DEAD : has_channel(m, in)) || d > JCH_FAR || d < JBM_NEAR) continue;
         if (p < 2.0f || (d > JCH_REACH && jch_skirt(p, d - JCH_REACH + 1.0) < JBM_DISTURBS)) continue;
-        if (!o->joint->known) {
+        if (o && !o->joint->known) {
             if (d < JCH_BEYOND) nClose++;
             else if (nBeyond < JCH_NEAR && all >= JBM_GHOST_POWER * own && own >= JBM_GHOST_POWER * all)
                 beyond[nBeyond++] = jch_bin(&o->joint->ch);
@@ -627,12 +682,14 @@ static void set_near(Jbm *m, Channel *c)
         }
         x = p / (float)(d * d);
         for (k = n < JCH_NEAR ? n++ : n; k > 0 && much[k - 1] < x; k--)
-            if (k < JCH_NEAR) { much[k] = much[k - 1]; who[k] = who[k - 1]; power[k] = power[k - 1]; }
-        if (k < JCH_NEAR) { much[k] = x; who[k] = o; power[k] = p; }
+            if (k < JCH_NEAR) {
+                much[k] = much[k - 1]; who[k] = who[k - 1]; power[k] = power[k - 1]; where[k] = where[k - 1]; near[k] = near[k - 1];
+            }
+        if (k < JCH_NEAR) { much[k] = x; who[k] = o; power[k] = p; where[k] = place; near[k] = in; }
     }
     for (i = 0; i < n; i++) {
         double other;
-        bin[i] = jch_bin(&who[i]->joint->ch);
+        bin[i] = where[i];
         other = 2.0 * bin[i] - at;
         image[i] = other >= JBM_IMAGE_EDGE && other <= N_BINS - 1 - JBM_IMAGE_EDGE;
         if (!image[i]) continue;
@@ -642,12 +699,14 @@ static void set_near(Jbm *m, Channel *c)
         /* a signal there that has no channel: more than noise and the neighbour's own clicks */
         for (q = k - JBM_NEAR; q <= k + JBM_NEAR; q++)
             if ((m->slow[q] < m->fast[q] ? m->slow[q] : m->fast[q])
-                > JBM_IMAGE_MUCH * (there + jch_skirt(power[i] * noise_at(m, who[i]->bin), fabs(other - bin[i])))) image[i] = 0;
+                > JBM_IMAGE_MUCH * (there + jch_skirt(power[i] * noise_at(m, near[i]), fabs(other - bin[i])))) image[i] = 0;
         for (k = 0; k < b->nChannels && image[i]; k++) {
             const Channel *o = b->channels[k];
             if (o != c && o != who[i] && o->state != CH_STATE_DEAD && o->joint->known
                 && fabs(jch_bin(&o->joint->ch) - other) < JBM_IMAGE) image[i] = 0;
         }
+        for (k = 0; k < m->nLeft && image[i]; k++)
+            if (m->left[k] != near[i] && fabs(m->left[k] - other) < JBM_IMAGE) image[i] = 0;
     }
     jch_near(&c->joint->ch, n, bin, power, image);
     /* of a closer one that is not known there is something in the samples, and the noise it seems to bring makes up for that */
@@ -771,6 +830,38 @@ static int is_click(const Jbm *m, const float *x, int i)
     return !is_station(m, i - JBM_CLICK_BINS) && !is_station(m, i + JBM_CLICK_BINS);
 }
 
+/* notes the peaks where the host wants no channel */
+static void look_left_out(Jbm *m, float overF, float overS)
+{
+    const int now = m->b->frameCount;
+    int i, k;
+    m->nLeft = 0;
+    for (i = JBM_LO; i <= JBM_HI && m->b->nLeftOut; i++) {
+        int from = now;
+        float noise = -1.0f;
+        if (!m->b->leftOut[i] || !(is_peak(m->slow, i, overS, m->least) || is_peak(m->fast, i, overF, m->least))) continue;
+        for (k = i - 1; k <= i + 1; k++)
+            if (m->leftAt[k] && now - m->leftAt[k] <= JBM_LEFT_GAP && m->leftFrom[k] < from) { from = m->leftFrom[k]; noise = m->leftNoise[k]; }
+        m->leftNoise[i] = noise;
+        m->leftBin[m->nLeft] = peak_at(m, i);
+        m->left[m->nLeft++] = i;
+        m->leftFrom[i] = from;
+        m->leftAt[i] = now;
+    }
+}
+
+/* whether the peak at bin i is a part of a signal that has been left out, or only the keying of one. If that cannot be told although it
+ * has been there for as long as there is history, its key has never been up, as with a carrier or data: then it has no keying */
+static int is_of_left_out(const Jbm *m, int i)
+{
+    int k;
+    for (k = 0; k < m->nLeft; k++) {
+        const int s = m->left[k], ghost = abs(s - i) > JBM_NEAR ? is_ghost(m, i, s) : power_at(m, s) > power_at(m, i);
+        if (ghost > 0 || (ghost < 0 && m->b->frameCount - m->leftFrom[s] < JBM_HISTORY)) return 1;
+    }
+    return 0;
+}
+
 /* gives a channel to every signal that has none. It must have been there at the last look too: while the first mark of a strong
  * one moves into FE's window, whose ends count negative, there are two peaks beside it, and none where it is */
 static void find_signals(Jbm *m)
@@ -783,18 +874,19 @@ static void find_signals(Jbm *m)
     if (b->frameCount < JBM_FIRST_LOOK) return;
     memcpy(was, m->seen, sizeof was);
     memset(m->seen, 0, sizeof m->seen);
+    look_left_out(m, overF, overS);
     for (i = JBM_LO; i <= JBM_HI; i++) {
         int no = b->frameCount < m->again[i] && m->fast[i] < JBM_AGAIN_LOUD * m->gave[i];
         if (!(is_peak(m->slow, i, overS, m->least) && !is_click(m, m->slow, i))
             && !(is_peak(m->fast, i, overF, m->least) && !is_click(m, m->fast, i))) continue;
         m->seen[i] = 1;
-        no = no || !(was[i - 1] || was[i] || was[i + 1]) || is_ghost(m, i, OUTSIDE);
+        no = no || b->leftOut[i] || !(was[i - 1] || was[i] || was[i + 1]) || is_ghost(m, i, OUTSIDE);
         for (k = 0; k < b->nChannels && !no; k++) {
             int d = abs(b->channels[k]->bin - i);
             if (d <= JBM_NEAR) no = 1;
             else if (is_ghost(m, i, b->channels[k]->bin)) no = 1;
         }
-        if (!no) set_near(m, jbm_new_channel(m, i));
+        if (!no && !is_of_left_out(m, i)) set_near(m, jbm_new_channel(m, i));
     }
 }
 
@@ -863,6 +955,9 @@ static void tend(Jbm *m)
             }
             ghost = ghost || (d > JBM_NEAR && o->joint->ch.loud * JBM_GHOST_POWER > j->ch.loud && is_ghost(m, c->bin, o->bin) == 1);
         }
+        for (k = 0; k < m->nLeft && !ghost && c->state != CH_STATE_DEAD; k++)
+            ghost = abs(m->left[k] - c->bin) > JBM_NEAR && power_at(m, m->left[k]) * JBM_GHOST_POWER > power_of(m, c)
+                    && is_ghost(m, c->bin, m->left[k]) == 1;
         j->ghosts = ghost ? j->ghosts + 1 : 0;
         if (c->state != CH_STATE_DEAD && j->ghosts >= (c->msgA->count && jbm_sure(c) >= JBM_GHOST_SURE ? JBM_GHOST_LOOKS : 1))
             end_channel(m, c, 1);
@@ -895,27 +990,45 @@ static void select_current(Jbm *m, int last)
     if (!b->currentChannel || last || top > JBM_SWITCH * merit(b->currentChannel)) bcm_set_current(b, best);
 }
 
-/* the powers in which signals are looked for: without the keying of those that are known, which would hide the weaker ones
- * beside them */
-static void clear_view(const Jbm *m, const float *bins, float *restrict p)
+/* takes the signal at a place, in bins, and its keying off the powers p in which signals are looked for */
+static void take_away(const Jbm *m, double at, float noise, int own, const float *bins, float *restrict p)
 {
     const Bcm *b = m->b;
     float x[N_BINS], most[N_BINS];
-    int i, k, q;
+    int k, q;
+    memcpy(x, p, sizeof x);
+    memcpy(most, p, sizeof most);
+    jch_beside(at, noise, bins, x);
+    for (k = (int)at - JBM_NEAR; k <= (int)at + JBM_NEAR + 1; k++)
+        if (k >= 0 && k < N_BINS && fabs(k - at) < JBM_NEAR) most[k] = 0.0f;           /* these bins stay as they are, ... */
+    for (q = 0; q < b->nChannels + m->nLeft; q++) {                                    /* ... and those of the other signals */
+        const int in = q < b->nChannels ? b->channels[q]->bin : m->left[q - b->nChannels];
+        for (k = in - JBM_NEAR; k <= in + JBM_NEAR && q != own; k++)
+            if (k >= 0 && k < N_BINS) most[k] = 0.0f;
+    }
+    for (k = 0; k < N_BINS && JCH_FAR < N_BINS; k++) if (fabs(k - at) > JCH_FAR) most[k] = 0.0f;
+    for (k = 0; k < N_BINS; k++) p[k] = x[k] < most[k] ? x[k] : p[k];          /* more: it has brought in another from the other side */
+}
+
+/* the powers in which signals are looked for: without the keying of those that are known, or have been left out, which would hide the
+ * weaker ones beside them */
+static void clear_view(Jbm *m, const float *bins, float *restrict p)
+{
+    const Bcm *b = m->b;
+    float all[N_BINS];
+    int i;
+    if (m->nLeft) memcpy(all, p, sizeof all);
     for (i = 0; i < b->nChannels; i++) {
         const Jch *ch = &b->channels[i]->joint->ch;
-        const double at = jch_bin(ch);
-        if (ch->proof < JBM_CLEAR) continue;
-        memcpy(x, p, sizeof x);
-        memcpy(most, p, sizeof most);
-        jch_beside(ch, bins, x);
-        for (k = (int)at - JBM_NEAR; k <= (int)at + JBM_NEAR + 1; k++)
-            if (k >= 0 && k < N_BINS && fabs(k - at) < JBM_NEAR) most[k] = 0.0f;       /* these bins stay as they are */
-        for (q = 0; q < b->nChannels; q++)
-            for (k = b->channels[q]->bin - JBM_NEAR; k <= b->channels[q]->bin + JBM_NEAR && q != i; k++)
-                if (k >= 0 && k < N_BINS) most[k] = 0.0f;
-        for (k = 0; k < N_BINS && JCH_FAR < N_BINS; k++) if (fabs(k - at) > JCH_FAR) most[k] = 0.0f;
-        for (k = 0; k < N_BINS; k++) p[k] = x[k] < most[k] ? x[k] : p[k];      /* more: it has brought in another from the other side */
+        if (ch->proof >= JBM_CLEAR) take_away(m, jch_bin(ch), jch_noise(ch), i, bins, p);
+    }
+    for (i = 0; i < m->nLeft; i++) {
+        const int in = m->left[i];
+        const float now = jch_noise_beside(all, in);
+        float *noise = &m->leftNoise[in];
+        *noise += (*noise < 0.0f ? 1.0f : JBM_LEFT_NOISE) * (now - *noise);
+        if (power_at(m, in) >= JBM_GHOST_LOUD * noise_at(m, in) && !has_channel(m, in))
+            take_away(m, m->leftBin[i], *noise, b->nChannels + i, bins, p);
     }
 }
 
@@ -933,12 +1046,15 @@ static void begin_again(Jbm *m)
     if (b->currentChannel && b->currentChannel->pinnedFlag) bin = b->currentChannel->bin;
     for (i = b->nChannels - 1; i >= 0; i--) bcm_remove_channel(b, i);
     b->frameCount = 0;
+    m->givenAt = 0;
     memset(m->fast, 0, sizeof m->fast);
     memset(m->slow, 0, sizeof m->slow);
     m->peak = 0.0f;
     memset(m->again, 0, sizeof m->again);
     memset(m->read, 0, sizeof m->read);
     memset(m->seen, 0, sizeof m->seen);
+    m->nLeft = 0;
+    memset(m->leftAt, 0, sizeof m->leftAt);
     memset(&m->band, 0, sizeof m->band);
     m->ended = 0;
     if (bin >= 0) {
@@ -954,51 +1070,145 @@ static int few_of(const Jbm *m, const Channel *c)
     return m->b->frameCount - c->joint->from <= JBM_CLEAR_NEW || jbm_sure(c) >= JBM_CLEAR_SURE ? m->few : 0;
 }
 
+/* in what order channels are decoded when there is not effort enough for all: what the host has pinned, what is Morse, what has been
+ * begun and not judged yet, what waits for that, and then the rest */
+static int turn_of(const Channel *c)
+{
+    const JbmChannel *j = c->joint;
+    if (c->pinnedFlag) return 0;
+    if (c->nextFrame == j->from) return 3;
+    if (jbm_sure(c) >= JBM_STATION) return 1;
+    return c->nextFrame - j->from <= JBM_UNLIKELY_FROM ? 2 : 4;
+}
+
+typedef struct { Channel *c; int turn, waits, e; } Turn;
+
+static int by_turn(const void *x, const void *y)
+{
+    const Turn *a = x, *b = y;
+    if (a->turn != b->turn) return a->turn - b->turn;
+    if (!a->c->joint->rests != !b->c->joint->rests) return a->c->joint->rests ? 1 : -1;               /* none is put off for its like */
+    if (a->waits != b->waits) return a->waits > b->waits ? -1 : 1;
+    return a->e != b->e ? a->e - b->e : a->c->id - b->c->id;
+}
+
+/* what a channel takes: how many frames, and at least how many hypotheses in all of them */
+static void reckon(const Jbm *m, const Channel *c)
+{
+    JbmChannel *j = c->joint;
+    int behind = m->b->frameCount - c->nextFrame + 1, few = few_of(m, c);
+    j->steps = behind > JBM_BATCH ? JBM_BATCH : behind < 1 ? 1 : behind;
+    j->part = m->b->frameCount - j->from > JBM_UNLIKELY_FROM && jbm_sure(c) < JBM_UNLIKELY ? JBM_UNLIKELY_PART : 1.0f;
+    j->wants = (float)jsd_wants(j->ch.jsd);
+    if (j->wants < (float)few) j->wants = (float)few;
+    j->least = (j->wants < JSD_LEAST ? j->wants : JSD_LEAST) * (float)(j->steps < JBM_BATCH_LEAST ? j->steps : JBM_BATCH_LEAST);
+    j->wants /= j->part;
+}
+
+/* a channel is of no use with less than JSD_LEAST hypotheses. If there is not effort enough for so many for each channel of these n,
+ * some rest, so that the others can be decoded: those whose turn is last. A channel that has been judged makes room for one that waits,
+ * so that in time each is heard; what rests for longer than there is history has lost its place (keep_up) */
+static void take_turns(Jbm **ms, int n, float effort)
+{
+    float all = 0.0f;
+    int e, i, k = 0, some = 0;
+    Turn *t;
+    for (e = 0; e < n; e++)
+        for (i = 0; i < ms[e]->b->nChannels; i++, k++) {
+            reckon(ms[e], ms[e]->b->channels[i]);
+            all += ms[e]->b->channels[i]->joint->least;
+        }
+    t = all > effort ? malloc((size_t)k * sizeof *t) : NULL;
+    for (e = k = 0; e < n; e++)
+        for (i = 0; i < ms[e]->b->nChannels; i++, k++) {
+            Channel *c = ms[e]->b->channels[i];
+            if (!t) { c->joint->rests = 0; continue; }
+            t[k].c = c;
+            t[k].turn = turn_of(c);
+            t[k].waits = ms[e]->b->frameCount - c->joint->foundAt;
+            t[k].e = e;
+        }
+    if (!t) return;
+    qsort(t, (size_t)k, sizeof *t, by_turn);
+    for (i = 0, all = 0.0f; i < k; i++) {
+        JbmChannel *j = t[i].c->joint;
+        all += j->least;
+        some = some || (i && all > effort);
+        j->rests = some && !t[i].c->pinnedFlag ? NO_EFFORT : 0;
+    }
+    free(t);
+}
+
 /* the time a frame takes goes with the hypotheses held. A clear signal needs few, one near the noise all it can get, and so do
  * speech and data, which no hypothesis fits: if there are too many of these for the effort, they share it. This finds the
- * share of each, so that the channels of these n, none taking more than it wants, take as much together as there is. Clear
- * signals want a few more than they need, but only as many as there is a part of the effort for */
-static float fair_share(Jbm **ms, int n, float left, int *few)
+ * share of each, so that the channels of these n that do not rest, none taking more than it wants or less than it can do with, take as
+ * much together as there is. Clear signals want a few more than they need, but only as many as there is a part of the effort for */
+static float fair_share(Jbm **ms, int n, float effort, int *few)
 {
-    const float spare = JBM_CLEAR_PART * left;
-    float parts = 0.0f, clear = 0.0f;
+    const float spare = JBM_CLEAR_PART * effort;
+    float left, parts, clear, each;
     int e, i, more;
     for (e = 0; e < n; e++)
         for (i = 0; i < ms[e]->b->nChannels; i++) {
-            const Channel *c = ms[e]->b->channels[i];
-            JbmChannel *j = c->joint;
-            int behind = ms[e]->b->frameCount - c->nextFrame + 1;
-            j->steps = behind > JBM_BATCH ? JBM_BATCH : behind < 1 ? 1 : behind;
-            j->part = ms[e]->b->frameCount - j->from > JBM_UNLIKELY_FROM && jbm_sure(c) < JBM_UNLIKELY ? JBM_UNLIKELY_PART : 1.0f;
-            j->wants = (float)jsd_wants(j->ch.jsd);
-            if (j->wants < (float)few_of(ms[e], c)) j->wants = (float)few_of(ms[e], c);
-            j->wants /= j->part;
-            j->content = 0;
-            parts += j->part * (float)j->steps;
+            JbmChannel *j = ms[e]->b->channels[i]->joint;
+            reckon(ms[e], ms[e]->b->channels[i]);
+            if (j->rests) j->steps = 0;
+            j->atLeast = 0;
         }
-    do {                                                       /* what some do not want, the others get */
-        for (e = more = 0; e < n; e++)
+    do {
+        left = effort;
+        parts = clear = 0.0f;
+        for (e = 0; e < n; e++)
             for (i = 0; i < ms[e]->b->nChannels; i++) {
                 JbmChannel *j = ms[e]->b->channels[i]->joint;
-                if (j->content || j->wants * parts > left) continue;
-                left -= j->wants * j->part * (float)j->steps;
-                parts -= j->part * (float)j->steps;
-                if (few_of(ms[e], ms[e]->b->channels[i])) clear += (float)j->steps;
-                j->content = more = 1;
+                j->content = 0;
+                if (j->atLeast) left -= j->least;
+                else parts += j->part * (float)j->steps;
+            }
+        do {                                                   /* what some do not want, the others get */
+            for (e = more = 0; e < n; e++)
+                for (i = 0; i < ms[e]->b->nChannels; i++) {
+                    JbmChannel *j = ms[e]->b->channels[i]->joint;
+                    if (!j->steps || j->content || j->atLeast || j->wants * parts > left) continue;
+                    left -= j->wants * j->part * (float)j->steps;
+                    parts -= j->part * (float)j->steps;
+                    if (few_of(ms[e], ms[e]->b->channels[i])) clear += (float)j->steps;
+                    j->content = more = 1;
+                }
+        } while (more);
+        each = parts > 0.01f ? left / parts : (float)JSD_MOST;
+        for (e = 0; e < n; e++)                                /* and what some have to get, they go without */
+            for (i = 0; i < ms[e]->b->nChannels; i++) {
+                JbmChannel *j = ms[e]->b->channels[i]->joint;
+                if (!j->steps || j->content || j->atLeast || each * j->part * (float)j->steps >= j->least) continue;
+                j->atLeast = more = 1;
             }
     } while (more);
     *few = clear * JSD_FEW > spare ? (int)(spare / clear) : JSD_FEW;
-    return parts > 0.01f ? left / parts : (float)JSD_MOST;
+    return each;
+}
+
+/* the hypotheses a channel may hold in all of its frames, by what fair_share has found */
+static float share_of(const JbmChannel *j, float each)
+{
+    return j->atLeast ? j->least : (j->content ? j->wants : each) * j->part * (float)j->steps;
 }
 
 static void share_effort(Jbm *m)
 {
     int i, few;
-    float each = fair_share(&m, 1, (float)m->effort, &few);
+    float each;
+    if (m->given && m->b->frameCount - m->givenAt > JBM_SHARE_LASTS) {
+        m->given = 0;
+        m->effort = m->even;
+    }
+    if (!m->given) take_turns(&m, 1, (float)m->effort);
+    each = fair_share(&m, 1, (float)m->effort, &few);
     for (i = 0; i < m->b->nChannels; i++) {
         JbmChannel *j = m->b->channels[i]->joint;
-        float all = each * j->part * (float)j->steps, wants = j->wants * j->part;
+        const float all = share_of(j, each), wants = j->wants * j->part;
         const int most = few_of(m, m->b->channels[i]);
+        if (!j->steps) continue;
         if (j->content) { jsd_effort(j->ch.jsd, JSD_MOST, most); continue; }
         while (j->steps > JBM_BATCH_LEAST && wants * (float)j->steps > all) j->steps--;    /* one behind rather stays behind longer */
         jsd_effort(j->ch.jsd, (int)(all / (float)j->steps), most);
@@ -1009,17 +1219,41 @@ static void share_effort(Jbm *m)
 void jbm_share_effort(Jbm **ms, int n, int hypotheses)
 {
     int e, i, few;
-    float each = fair_share(ms, n, (float)hypotheses, &few);
+    float each;
+    if (hypotheses <= 0) hypotheses = VAIL_EFFORT;
+    take_turns(ms, n, (float)hypotheses);
+    each = fair_share(ms, n, (float)hypotheses, &few);
     for (e = 0; e < n; e++) {
-        float sum = JBM_EFFORT_NEW;
-        for (i = 0; i < ms[e]->b->nChannels; i++) {
-            const JbmChannel *j = ms[e]->b->channels[i]->joint;
-            sum += (j->content ? j->wants : each) * j->part * (float)j->steps;
-        }
-        ms[e]->effort = (int)sum;
+        float sum = 0.0f;
+        for (i = 0; i < ms[e]->b->nChannels; i++) sum += share_of(ms[e]->b->channels[i]->joint, each);
+        ms[e]->effort = (int)ceilf(sum);
         ms[e]->few = few;
         ms[e]->given = 1;
+        ms[e]->givenAt = ms[e]->b->frameCount;
+        ms[e]->even = hypotheses / n;
     }
+}
+
+int jbm_held(const Jbm *m) { return m->held; }
+
+/* the history goes on while a channel rests. One that has not begun yet begins later then, and one that has is lost: if its signal
+ * is still there it will be found again, and wait for its turn */
+static void keep_up(Jbm *m)
+{
+    Bcm *b = m->b;
+    const int first = b->frameCount - JBM_HISTORY + 1;
+    int i;
+    for (i = 0; i < b->nChannels; i++) {
+        Channel *c = b->channels[i];
+        JbmChannel *j = c->joint;
+        const int begun = c->nextFrame != j->from || j->nText;
+        if (c->pinnedFlag) j->rests = 0;                       /* the host may have pinned it since the last share */
+        if (j->rests && !begun) j->born = j->lastText = b->frameCount;
+        if (c->nextFrame >= first || c->state == CH_STATE_DEAD) continue;
+        if (begun) end_channel(m, c, jbm_sure(c) >= JBM_UNLIKELY);
+        else c->nextFrame = j->from = first;
+    }
+    remove_ended(b);
 }
 
 void jbm_effort(Jbm *m, int hypotheses)
@@ -1060,13 +1294,16 @@ void jbm_on_frame(Jbm *m, const float *bins, float outside)
     }
     remove_ended(b);
     if (b->frameCount % JBM_TEND_EVERY == 0) {
+        bcm_end_left_out(b);
         tend(m);
         remove_ended(b);
         for (i = 0; i < b->nChannels && b->nChannels > 1; i++) set_near(m, b->channels[i]);
     }
     if (b->frameCount % JBM_SCAN_EVERY == 0) find_signals(m);
+    keep_up(m);
     if (!b->nChannels) { jsd_shared_free(m->shared); m->shared = NULL; }
     share_effort(m);
+    m->held = 0;
     for (i = 0; i < b->nChannels; i++) feed(m, b->channels[i], b->channels[i]->joint->steps);
     select_current(m, 0);
     if (b->frameCount % JBM_TEND_EVERY == 0 && b->nChannels > 1) qsort(b->channels, (size_t)b->nChannels, sizeof(Channel *), by_bin);
@@ -1082,6 +1319,8 @@ void jbm_finish(Jbm *m, int tail)
     find_signals(m);
     for (i = 0; i < b->nChannels; i++) {
         Channel *c = b->channels[i];
+        if (c->joint->rests == NO_EFFORT && c->nextFrame == c->joint->from) continue;                  /* there has been none for it */
+        if (c->joint->rests == AWAITS_SHARE) jsd_effort(c->joint->ch.jsd, m->even, few_of(m, c));     /* it will not get another */
         do {
             while (c->nextFrame <= b->frameCount) feed(m, c, JBM_HISTORY);
             jch_finish(&c->joint->ch, tail);

@@ -11,6 +11,7 @@
 #define API_PITCH_BIN_MIN     10
 #define API_PITCH_BIN_MAX     (N_BINS - 11)
 #define API_PITCH_LOCK_RADIUS 10
+#define API_PITCH_SAME        3
 #define API_SYNTH_NEWLINE     10
 #define API_SYNTH_MARK        62
 #ifndef API_TUNE_EXACT_DELETE
@@ -173,6 +174,8 @@ void API_BinGrid(vail_api *h, double firstHz, double binHz)
     h->binHz = binHz;
 }
 
+void API_Exclude(vail_api *h, const uint8_t *bins) { bcm_leave_out(&h->bcm, bins); }
+
 void API_Effort(vail_api *h, int hypotheses)
 {
     h->effort = hypotheses;
@@ -249,11 +252,14 @@ void API_PitchLock(vail_api *h, int hz)                    /* 09 §2.6 */
     if (bin > API_PITCH_BIN_MAX) bin = API_PITCH_BIN_MAX;
     if (!c || !c->pinnedFlag) {
         Channel *best = NULL;
-        int bestD = API_PITCH_LOCK_RADIUS + 1, i;
+        /* where the host has excluded what is there, a channel nearby is another signal's */
+        const int excluded = b->leftOut[bin];
+        int bestD = (excluded ? API_PITCH_SAME : API_PITCH_LOCK_RADIUS) + 1, i;
         for (i = 0; i < b->nChannels; i++) {
             int d = abs(b->channels[i]->bin - bin);
             if (b->channels[i]->state != CH_STATE_DEAD && d < bestD) { bestD = d; best = b->channels[i]; }
         }
+        if (!best && excluded && h->joint && (i = jbm_near_left_out(h->joint, bin, API_PITCH_LOCK_RADIUS)) >= 0) bin = i;
         if (!best) best = h->joint ? jbm_new_channel(h->joint, bin) : bcm_new_channel(b, bin);
         bcm_set_current(b, best);
         best->pinnedFlag = 1;

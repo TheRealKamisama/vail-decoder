@@ -53,6 +53,7 @@ int jsd_sending(const Jsd *d);                        /* whether a transmission 
 #define JSD_MOST 1000000                              /* no limit but its own */
 int jsd_active(const Jsd *d);                         /* hypotheses held, on which its time depends */
 int jsd_wants(const Jsd *d);                          /* and how many it would hold, as far as is known */
+#define JSD_LEAST 48                                  /* that limit is no lower than this */
 #ifndef JSD_FEW
 #define JSD_FEW  150
 #endif

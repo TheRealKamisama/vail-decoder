@@ -34,7 +34,7 @@
 #define LEVEL_FRAMES  47                     /* the input level is measured over about half a second */
 #define SILENT_FRAMES 941                    /* 10 s of silence is worth telling someone without a screen */
 #define CLIP_REPEAT_FRAMES 5647              /* say so again after a minute of it */
-#define LEAST_EFFORT  0.06                   /* of the engines, when they fall behind live input: enough for the clear signals */
+#define LEAST_EFFORT  0.125                  /* of the engines, when they fall behind live input: half the work, and most stations */
 
 static volatile sig_atomic_t g_stop = 0;
 
